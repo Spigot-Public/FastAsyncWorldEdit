@@ -271,7 +271,9 @@ public class SchematicCommands extends MethodCommands {
         } catch (IllegalArgumentException e) {
             player.printError("Unknown filename: " + filename);
         } catch (URISyntaxException | IOException e) {
-            player.printError("File could not be read or it does not exist: " + e.getMessage());
+            String detail = e.getMessage();
+            player.printError("Could not read schematic '" + filename + "': "
+                    + (detail == null ? "incomplete file" : detail));
             log.log(Level.WARNING, "Failed to load a saved clipboard", e);
         } finally {
             if (in != null) {
@@ -336,7 +338,7 @@ public class SchematicCommands extends MethodCommands {
                 BBC.WORLDEDIT_CANCEL_REASON_MANUAL.send(player);
                 return;
             }
-            Path destination = f.toPath().toAbsolutePath();
+            Path destination = f.getCanonicalFile().toPath();
             writeSchematic(destination, format, target, holder.getWorldData(), player.getName());
             log.info(player.getName() + " saved " + destination);
             BBC.SCHEMATIC_SAVED.send(player, filename);
@@ -350,6 +352,9 @@ public class SchematicCommands extends MethodCommands {
     }
 
     private static void writeSchematic(Path destination, ClipboardFormat format, Clipboard clipboard, WorldData data, String owner) throws IOException {
+        if (Files.exists(destination) && (!Files.isRegularFile(destination) || !Files.isWritable(destination))) {
+            throw new IOException("Destination is not a writable file");
+        }
         Path parent = destination.getParent();
         Files.createDirectories(parent);
         Path temporary = Files.createTempFile(parent, ".fawe-schematic-", ".tmp");
@@ -405,14 +410,40 @@ public class SchematicCommands extends MethodCommands {
                 BBC.SCHEMATIC_MOVE_FAILED.send(player, destFile, BBC.NO_PERM.f("worldedit.schematic.move.other"));
                 continue;
             }
+            Path cached = new File(source.getParentFile(), "." + source.getName() + ".cached").toPath();
+            Path destCache = new File(destDir, "." + destFile.getName() + ".cached").toPath();
             try {
-                File cached = new File(source.getParentFile(), "." + source.getName() + ".cached");
                 Files.move(source.toPath(), destFile.toPath());
-                if (cached.exists()) Files.move(cached.toPath(), destFile.toPath());
-                BBC.SCHEMATIC_MOVE_SUCCESS.send(player, source, destFile);
             } catch (IOException e) {
-                throw new RuntimeException(e);
+                BBC.SCHEMATIC_MOVE_FAILED.send(player, destFile, e.getMessage());
+                continue;
             }
+            try {
+                if (Files.exists(cached)) {
+                    Files.move(cached, destCache, StandardCopyOption.REPLACE_EXISTING);
+                } else {
+                    Files.deleteIfExists(destCache);
+                }
+            } catch (IOException cacheError) {
+                try {
+                    Files.move(destFile.toPath(), source.toPath());
+                    BBC.SCHEMATIC_MOVE_FAILED.send(player, destFile, cacheError.getMessage());
+                    continue;
+                } catch (IOException rollbackError) {
+                    cacheError.addSuppressed(rollbackError);
+                    log.log(Level.WARNING, "Schematic moved but preview move and rollback failed", cacheError);
+                    player.printError("Schematic moved to " + destFile + ". Its preview could not be moved.");
+                }
+            }
+            for (ClipboardHolder loaded : clipboard.getHolders()) {
+                if (loaded instanceof URIClipboardHolder) {
+                    URIClipboardHolder fromFile = (URIClipboardHolder) loaded;
+                    if (source.toURI().equals(fromFile.getUri())) {
+                        fromFile.updateUri(destFile.toURI());
+                    }
+                }
+            }
+            BBC.SCHEMATIC_MOVE_SUCCESS.send(player, source, destFile);
         }
     }
 
@@ -437,7 +468,7 @@ public class SchematicCommands extends MethodCommands {
             return;
         }
         for (File f : files) {
-            if (!MainUtil.isInSubDirectory(working, f) || !f.exists()) {
+            if (!MainUtil.isInSubDirectory(working, f) || !f.isFile()) {
                 player.printError("Schematic " + filename + " does not exist! (" + f.exists() + "|" + f + "|" + (!MainUtil.isInSubDirectory(working, f)) + ")");
                 continue;
             }
@@ -460,8 +491,12 @@ public class SchematicCommands extends MethodCommands {
             uris = ((URIClipboardHolder) clipboard).getURIs();
         }
         for (URI uri : uris) {
-            File file = new File(uri);
-            if (file.exists()) files.add(file);
+            if ("file".equals(uri.getScheme())) {
+                File file = new File(uri);
+                if (file.isFile()) {
+                    files.add(file);
+                }
+            }
         }
         return files;
     }

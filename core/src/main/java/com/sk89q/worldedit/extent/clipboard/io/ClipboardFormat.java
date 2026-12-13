@@ -20,6 +20,7 @@
 package com.sk89q.worldedit.extent.clipboard.io;
 
 import com.boydti.fawe.config.BBC;
+import com.boydti.fawe.Fawe;
 import com.boydti.fawe.config.Settings;
 import com.boydti.fawe.jnbt.NBTStreamer;
 import com.boydti.fawe.object.FaweOutputStream;
@@ -85,8 +86,9 @@ public enum ClipboardFormat {
                 inputStream = new ResettableFileInputStream((FileInputStream) inputStream);
             }
             BufferedInputStream buffered = new BufferedInputStream(inputStream);
-            NBTInputStream nbtStream = new NBTInputStream(new BufferedInputStream(new GZIPInputStream(buffered)));
-            SchematicReader input = new SchematicReader(nbtStream);
+            InputStream decoded = new BufferedInputStream(new GZIPInputStream(buffered));
+            NBTInputStream nbtStream = new NBTInputStream(decoded);
+            SchematicReader input = new SchematicReader(nbtStream, decoded);
             input.setUnderlyingStream(inputStream);
             return input;
         }
@@ -107,6 +109,9 @@ public enum ClipboardFormat {
 
         @Override
         public boolean isFormat(File file) {
+            if (!file.isFile()) {
+                return false;
+            }
             try (FileInputStream input = new FileInputStream(file);
                  DataInputStream str = new DataInputStream(new GZIPInputStream(input))) {
                 if ((str.readByte() & 0xFF) != NBTConstants.TYPE_COMPOUND) {
@@ -135,8 +140,9 @@ public enum ClipboardFormat {
         @Override
         public ClipboardReader getReader(InputStream inputStream) throws IOException {
             inputStream = new BufferedInputStream(inputStream);
-            NBTInputStream nbtStream = new NBTInputStream(new BufferedInputStream(new GZIPInputStream(inputStream)));
-            return new StructureFormat(nbtStream);
+            InputStream decoded = new BufferedInputStream(new GZIPInputStream(inputStream));
+            NBTInputStream nbtStream = new NBTInputStream(decoded);
+            return new StructureFormat(nbtStream, decoded);
         }
 
         @Override
@@ -517,23 +523,88 @@ public enum ClipboardFormat {
         checkNotNull(uri);
         checkNotNull(in);
 
-        final ClipboardReader reader = getReader(in);
-
-        final WorldData worldData = player.getWorld().getWorldData();
-        final Clipboard clipboard;
-
+        WorldData worldData = player.getWorld().getWorldData();
         LocalSession session = WorldEdit.getInstance().getSessionManager().get(player);
-        session.setClipboard(null);
-        if (reader instanceof SchematicReader) {
-            clipboard = ((SchematicReader) reader).read(player.getWorld().getWorldData(), player.getUniqueId());
-        } else if (reader instanceof StructureFormat) {
-            clipboard = ((StructureFormat) reader).read(player.getWorld().getWorldData(), player.getUniqueId());
-        } else {
-            clipboard = reader.read(player.getWorld().getWorldData());
+        UUID clipboardId = UUID.randomUUID();
+        File backingFile = Settings.IMP.CLIPBOARD.USE_DISK
+                ? MainUtil.getFile(Fawe.imp().getDirectory(), Settings.IMP.PATHS.CLIPBOARD + File.separator + clipboardId + ".bd")
+                : null;
+        // Stage the replacement on its own file until decoding and validation complete.
+        Clipboard clipboard = null;
+        try {
+            ClipboardReader reader = getReader(new FilterInputStream(in) {
+                @Override
+                public void close() {
+                    // The caller owns the original stream.
+                }
+            });
+            try (Closeable resource = reader instanceof Closeable ? (Closeable) reader : null) {
+                if (reader instanceof SchematicReader) {
+                    clipboard = ((SchematicReader) reader).readStrictly(clipboardId);
+                } else if (reader instanceof StructureFormat) {
+                    clipboard = ((StructureFormat) reader).readStrictly(worldData, clipboardId);
+                } else {
+                    clipboard = reader.read(worldData);
+                }
+            }
+            URIClipboardHolder holder = new URIClipboardHolder(uri, clipboard, worldData);
+            synchronized (session) {
+                if (clipboard instanceof BlockArrayClipboard
+                        && ((BlockArrayClipboard) clipboard).IMP instanceof DiskOptimizedClipboard) {
+                    DiskOptimizedClipboard disk = (DiskOptimizedClipboard) ((BlockArrayClipboard) clipboard).IMP;
+                    File target = MainUtil.getFile(Fawe.imp().getDirectory(),
+                            Settings.IMP.PATHS.CLIPBOARD + File.separator + player.getUniqueId() + ".bd");
+                    commitClipboard(session.getExistingClipboard(), disk, target);
+                }
+                session.setClipboard(holder);
+            }
+            return holder;
+        } catch (IOException | RuntimeException failure) {
+            if (clipboard instanceof BlockArrayClipboard) {
+                ((BlockArrayClipboard) clipboard).close();
+            }
+            if (backingFile != null) {
+                try {
+                    java.nio.file.Files.deleteIfExists(backingFile.toPath());
+                } catch (IOException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+            }
+            if (failure instanceof IOException) {
+                throw (IOException) failure;
+            }
+            throw new IOException("Could not decode schematic", failure);
         }
-        URIClipboardHolder holder = new URIClipboardHolder(uri, clipboard, worldData);
-        session.setClipboard(holder);
-        return holder;
+    }
+
+    private static void commitClipboard(ClipboardHolder current, DiskOptimizedClipboard replacement, File destination)
+            throws IOException {
+        List<DiskOptimizedClipboard> closed = new ArrayList<>();
+        if (current != null) {
+            for (ClipboardHolder candidate : current.getHolders()) {
+                Clipboard clip = candidate instanceof LazyClipboardHolder
+                        ? ((LazyClipboardHolder) candidate).getLoadedClipboard() : candidate.getClipboard();
+                if (clip instanceof BlockArrayClipboard && ((BlockArrayClipboard) clip).IMP instanceof DiskOptimizedClipboard) {
+                    DiskOptimizedClipboard old = (DiskOptimizedClipboard) ((BlockArrayClipboard) clip).IMP;
+                    if (old.getFile().equals(destination)) {
+                        old.close();
+                        closed.add(old);
+                    }
+                }
+            }
+        }
+        try {
+            replacement.commitTo(destination);
+        } catch (IOException failure) {
+            for (DiskOptimizedClipboard old : closed) {
+                try {
+                    old.reopen();
+                } catch (IOException reopening) {
+                    failure.addSuppressed(reopening);
+                }
+            }
+            throw failure;
+        }
     }
 
     public Schematic load(File file) throws IOException {

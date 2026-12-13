@@ -139,9 +139,17 @@ public class EllipsoidRegion extends AbstractRegion {
 
     @Override
     public void contract(Vector... changes) throws RegionOperationException {
-        center = new MutableBlockVector(center.subtract(calculateDiff(changes)));
+        Vector newCenter = center.subtract(calculateDiff(changes));
         Vector newRadius = radius.subtract(calculateChanges(changes));
-        setRadius(Vector.getMaximum(new Vector(1.5, 1.5, 1.5), newRadius));
+        if (!(newRadius.getX() >= Math.min(1, radius.getX())
+                && newRadius.getY() >= Math.min(1, radius.getY())
+                && newRadius.getZ() >= Math.min(1, radius.getZ()))) {
+            throw new RegionOperationException("Cannot contract past the minimum ellipsoid radius.");
+        }
+        if (!radius.equals(newRadius)) {
+            center = new MutableBlockVector(newCenter);
+            setRadius(newRadius);
+        }
     }
 
     @Override

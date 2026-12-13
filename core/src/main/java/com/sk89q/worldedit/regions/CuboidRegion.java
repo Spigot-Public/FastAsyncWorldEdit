@@ -268,8 +268,22 @@ public class CuboidRegion extends AbstractRegion implements FlatRegion {
     }
 
     @Override
-    public void contract(Vector... changes) {
+    public void contract(Vector... changes) throws RegionOperationException {
         checkNotNull(changes);
+
+        double x = 0;
+        double y = 0;
+        double z = 0;
+        for (Vector change : changes) {
+            x += Math.abs(change.getX());
+            y += Math.abs(change.getY());
+            z += Math.abs(change.getZ());
+        }
+        if (!(x <= Math.abs(pos1.getX() - pos2.getX())
+                && y <= Math.abs(pos1.getY() - pos2.getY())
+                && z <= Math.abs(pos1.getZ() - pos2.getZ()))) {
+            throw new RegionOperationException("Cannot contract the selection beyond its current size.");
+        }
 
         for (Vector change : changes) {
             if (change.getX() < 0) {

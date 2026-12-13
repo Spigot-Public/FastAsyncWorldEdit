@@ -2,6 +2,8 @@ package com.boydti.fawe.object.schematic;
 
 import com.boydti.fawe.Fawe;
 import com.boydti.fawe.FaweCache;
+import com.boydti.fawe.config.Settings;
+import com.boydti.fawe.object.clipboard.DiskOptimizedClipboard;
 import com.boydti.fawe.util.ReflectionUtils;
 import com.sk89q.jnbt.CompoundTag;
 import com.sk89q.jnbt.DoubleTag;
@@ -27,8 +29,8 @@ import com.sk89q.worldedit.regions.Region;
 import com.sk89q.worldedit.util.Location;
 import com.sk89q.worldedit.world.registry.BundledBlockData;
 import com.sk89q.worldedit.world.registry.WorldData;
-import com.sk89q.worldedit.world.storage.NBTConversions;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -41,9 +43,15 @@ public class StructureFormat implements ClipboardReader, ClipboardWriter {
 
     private NBTInputStream in;
     private NBTOutputStream out;
+    private InputStream decodedStream;
 
     public StructureFormat(NBTInputStream in) {
+        this(in, null);
+    }
+
+    public StructureFormat(NBTInputStream in, InputStream decodedStream) {
         this.in = in;
+        this.decodedStream = decodedStream;
     }
 
     public StructureFormat(NBTOutputStream out) {
@@ -56,24 +64,69 @@ public class StructureFormat implements ClipboardReader, ClipboardWriter {
     }
 
     public Clipboard read(WorldData worldData, UUID clipboardId) throws IOException {
+        return read(clipboardId, false);
+    }
+
+    /**
+     * Read a complete structure for publication as a player's replacement clipboard.
+     */
+    public Clipboard readStrictly(WorldData worldData, UUID clipboardId) throws IOException {
+        return read(clipboardId, true);
+    }
+
+    private Clipboard read(UUID clipboardId, boolean strict) throws IOException {
         NamedTag rootTag = in.readNamedTag();
-        if (!rootTag.getName().equals("")) {
-            throw new IOException("Root tag does not exist or is not first");
+        if (!rootTag.getName().isEmpty() || !(rootTag.getTag() instanceof CompoundTag)) {
+            throw new IOException("Expected an unnamed structure root compound");
+        }
+        if (strict && decodedStream != null && decodedStream.read() != -1) {
+            throw new IOException("Unexpected data after the structure");
         }
         Map<String, Tag> tags = ((CompoundTag) rootTag.getTag()).getValue();
 
         ListTag size = (ListTag) tags.get("size");
+        if (strict) {
+            requireBlockPosition(size, "size");
+        }
         int width = size.getInt(0);
         int height = size.getInt(1);
         int length = size.getInt(2);
+        if (strict) {
+            long volume = (long) width * height * length;
+            if (width <= 0 || height <= 0 || length <= 0 || width > 0xFFFF || height > 0xFFFF
+                    || length > 0xFFFF || volume > Integer.MAX_VALUE
+                    || (Settings.IMP.CLIPBOARD.USE_DISK && volume * 2 + DiskOptimizedClipboard.HEADER_SIZE > Integer.MAX_VALUE)) {
+                throw new IOException("Unsupported structure dimensions");
+            }
+        }
 
-        // Init clipboard
         Vector origin = new Vector(0, 0, 0);
         CuboidRegion region = new CuboidRegion(origin, origin.add(width, height, length).subtract(Vector.ONE));
         BlockArrayClipboard clipboard = new BlockArrayClipboard(region, clipboardId);
-        // Blocks
+        try {
+            readBlocks(tags, clipboard, width, height, length, strict);
+            readEntities(tags, clipboard, strict);
+            return clipboard;
+        } catch (IOException | RuntimeException failure) {
+            try {
+                clipboard.close();
+            } catch (RuntimeException closeFailure) {
+                failure.addSuppressed(closeFailure);
+            }
+            throw failure;
+        }
+    }
+
+    private static void requireBlockPosition(ListTag tag, String field) throws IOException {
+        if (tag == null || tag.getValue().size() != 3 || tag.getType() != IntTag.class) {
+            throw new IOException("Invalid structure " + field);
+        }
+    }
+
+    private void readBlocks(Map<String, Tag> tags, BlockArrayClipboard clipboard, int width, int height, int length,
+                            boolean strict) throws IOException {
         ListTag blocks = (ListTag) tags.get("blocks");
-        if (blocks != null) {
+        if (blocks != null && (!strict || !blocks.getValue().isEmpty())) {
             // Palette
             List<CompoundTag> palette = (List<CompoundTag>) (List<?>) tags.get("palette").getValue();
             int[] combinedArray = new int[palette.size()];
@@ -83,6 +136,9 @@ public class StructureFormat implements ClipboardReader, ClipboardWriter {
                 String name = ((StringTag) map.get("Name")).getValue();
                 BundledBlockData.BlockEntry blockEntry = BundledBlockData.getInstance().findById(name);
                 if (blockEntry == null) {
+                    if (strict) {
+                        throw new IOException("Unknown structure block: " + name);
+                    }
                     Fawe.debug("Unknown block: " + name);
                     continue;
                 }
@@ -115,6 +171,15 @@ public class StructureFormat implements ClipboardReader, ClipboardWriter {
                     Map<String, Tag> blockMap = compound.getValue();
                     IntTag stateTag = (IntTag) blockMap.get("state");
                     ListTag posTag = (ListTag) blockMap.get("pos");
+                    if (strict) {
+                        requireBlockPosition(posTag, "block position");
+                    }
+                    int x = posTag.getInt(0);
+                    int y = posTag.getInt(1);
+                    int z = posTag.getInt(2);
+                    if (strict && (x < 0 || x >= width || y < 0 || y >= height || z < 0 || z >= length)) {
+                        throw new IOException("Structure block lies outside its dimensions");
+                    }
                     int combined = combinedArray[stateTag.getValue()];
                     int id = FaweCache.getId(combined);
                     int data = FaweCache.getData(combined);
@@ -125,13 +190,18 @@ public class StructureFormat implements ClipboardReader, ClipboardWriter {
                             block = new BaseBlock(id, data, nbt);
                         }
                     }
-                    clipboard.setBlock(posTag.getInt(0), posTag.getInt(1), posTag.getInt(2), block);
+                    clipboard.setBlock(x, y, z, block);
                 }
             } catch (Exception e) {
+                if (strict) {
+                    throw new IOException("Could not read structure block data", e);
+                }
                 e.printStackTrace();
             }
         }
-        // Entities
+    }
+
+    private void readEntities(Map<String, Tag> tags, BlockArrayClipboard clipboard, boolean strict) throws IOException {
         ListTag entities = (ListTag) tags.get("entities");
         if (entities != null) {
             List<CompoundTag> entityList = (List<CompoundTag>) (List<?>) entities.getValue();
@@ -139,15 +209,27 @@ public class StructureFormat implements ClipboardReader, ClipboardWriter {
                 Map<String, Tag> entityEntryMap = entityEntry.getValue();
                 ListTag posTag = (ListTag) entityEntryMap.get("pos");
                 CompoundTag nbtTag = (CompoundTag) entityEntryMap.get("nbt");
-                String id = nbtTag.getString("Id");
-                Location location = NBTConversions.toLocation(clipboard, posTag, nbtTag.getListTag("Rotation"));
-                if (!id.isEmpty()) {
-                    BaseEntity state = new BaseEntity(id, nbtTag);
-                    clipboard.createEntity(location, state);
+                String id = nbtTag.getString("id");
+                if (id.isEmpty()) {
+                    id = nbtTag.getString("Id");
                 }
+                if (id.isEmpty()) {
+                    if (strict) {
+                        throw new IOException("Structure entity is missing its type");
+                    }
+                    continue;
+                }
+                if (strict && (posTag == null || posTag.getValue().size() != 3)) {
+                    throw new IOException("Invalid structure entity position");
+                }
+                ListTag rotation = nbtTag.getListTag("Rotation");
+                int angles = rotation.getValue().size();
+                float yaw = angles > 0 ? (float) rotation.asDouble(0) : 0;
+                float pitch = angles > 1 ? (float) rotation.asDouble(1) : 0;
+                Location location = new Location(clipboard, posTag.asDouble(0), posTag.asDouble(1), posTag.asDouble(2), yaw, pitch);
+                clipboard.createEntity(location, new BaseEntity(id, nbtTag));
             }
         }
-        return clipboard;
     }
 
     @Override

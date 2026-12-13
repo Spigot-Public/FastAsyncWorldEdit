@@ -36,9 +36,12 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.ref.Reference;
 import java.lang.ref.SoftReference;
+import java.nio.file.Files;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Timer;
+import java.util.TimerTask;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
@@ -62,11 +65,12 @@ public class SessionManager {
 
     private static final ListeningExecutorService executorService = MoreExecutors.listeningDecorator(EvenMoreExecutors.newBoundedCachedThreadPool(0, 1, 5));
     private static final Logger log = Logger.getLogger(SessionManager.class.getCanonicalName());
-    private final Timer timer = new Timer();
+    private final Timer timer = new Timer("FAWE session save retry", true);
     private final WorldEdit worldEdit;
     private final Map<UUID, SessionHolder> sessions = new ConcurrentHashMap<>(8, 0.9f, 1);
     private final Map<UUID, Reference<SessionHolder>> softSessions = new SoftHashMap<>();
 
+    private final Map<UUID, SessionHolder> pendingSaves = new HashMap<>();
     private SessionStore store = new VoidStore();
     private File path;
 
@@ -80,6 +84,12 @@ public class SessionManager {
         this.worldEdit = worldEdit;
 
         worldEdit.getEventBus().register(this);
+        timer.schedule(new TimerTask() {
+            @Override
+            public void run() {
+                retryPendingSaves();
+            }
+        }, 30000L, 30000L);
     }
 
     /**
@@ -90,7 +100,8 @@ public class SessionManager {
      */
     public synchronized boolean contains(SessionOwner owner) {
         checkNotNull(owner);
-        return sessions.containsKey(getKey(owner)) || softSessions.containsKey(owner);
+        UUID key = getKey(owner);
+        return sessions.containsKey(key) || softSessions.containsKey(key) || pendingSaves.containsKey(key);
     }
 
     /**
@@ -144,6 +155,12 @@ public class SessionManager {
         if (stored != null) {
             return stored.session;
         } else {
+            SessionHolder pending = pendingSaves.get(key);
+            if (pending != null) {
+                softSessions.remove(key);
+                sessions.put(key, pending);
+                return pending.session;
+            }
             Reference<SessionHolder> reference = softSessions.get(key);
             if (reference != null) {
                 stored = reference.get();
@@ -220,25 +237,42 @@ public class SessionManager {
         return session;
     }
 
-    private void save(SessionHolder holder) {
+    private boolean save(SessionHolder holder) {
         SessionKey key = holder.key;
-        holder.session.setClipboard(null);
-        if (key.isPersistent()) {
-            try {
-                if (holder.session.compareAndResetDirty()) {
-                    if (holder.session.save()) {
-                        store.save(getKey(key), holder.session);
-                    } else if (path != null) {
-                        File file = new File(path, getKey(key) + ".json");
-                        if (file.exists()) {
-                            if (!file.delete()) {
-                                file.deleteOnExit();
-                            }
-                        }
-                    }
-                }
-            } catch (IOException e) {
-                log.log(Level.WARNING, "Failed to write session for UUID " + getKey(key), e);
+        if (!key.isPersistent() || !holder.session.compareAndResetDirty()) {
+            return true;
+        }
+        try {
+            if (holder.session.save()) {
+                store.save(getKey(key), holder.session);
+            } else if (path != null) {
+                Files.deleteIfExists(new File(path, getKey(key) + ".json").toPath());
+            }
+            return true;
+        } catch (IOException | RuntimeException e) {
+            holder.session.setDirty();
+            log.log(Level.WARNING, "Failed to write session for UUID " + getKey(key), e);
+            return false;
+        }
+    }
+
+    private void detach(UUID key, SessionHolder holder) {
+        try {
+            holder.session.setClipboard(null);
+        } finally {
+            if (save(holder)) {
+                pendingSaves.remove(key);
+            } else {
+                pendingSaves.put(key, holder);
+            }
+        }
+    }
+
+    private synchronized void retryPendingSaves() {
+        Iterator<SessionHolder> pending = pendingSaves.values().iterator();
+        while (pending.hasNext()) {
+            if (save(pending.next())) {
+                pending.remove();
             }
         }
     }
@@ -276,9 +310,10 @@ public class SessionManager {
      */
     public synchronized void remove(SessionOwner owner) {
         checkNotNull(owner);
-        SessionHolder session = sessions.remove(getKey(owner));
+        UUID key = getKey(owner);
+        SessionHolder session = sessions.remove(key);
         if (session != null) {
-            save(session);
+            detach(key, session);
         }
     }
 
@@ -288,7 +323,7 @@ public class SessionManager {
         SessionHolder holder = sessions.remove(key);
         if (holder != null) {
             softSessions.put(key, new SoftReference(holder));
-            save(holder);
+            detach(key, holder);
         }
     }
 
@@ -297,13 +332,14 @@ public class SessionManager {
      */
     public synchronized void clear() {
         for (Map.Entry<UUID, SessionHolder> entry : sessions.entrySet()) {
-            save(entry.getValue());
+            detach(entry.getKey(), entry.getValue());
         }
         sessions.clear();
+        retryPendingSaves();
     }
 
     @Subscribe
-    public void onConfigurationLoad(ConfigurationLoadEvent event) {
+    public synchronized void onConfigurationLoad(ConfigurationLoadEvent event) {
         LocalConfiguration config = event.getConfiguration();
         File dir = new File(config.getWorkingDirectory(), "sessions");
         store = new JsonFileSessionStore(dir);

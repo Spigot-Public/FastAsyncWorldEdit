@@ -11,12 +11,15 @@ import java.util.Set;
 import static com.google.common.base.Preconditions.checkNotNull;
 
 public class URIClipboardHolder extends ClipboardHolder {
-    private final URI uri;
+    private volatile URI uri;
 
     public URIClipboardHolder(URI uri, Clipboard clipboard, WorldData worldData) {
         super(clipboard, worldData);
-        checkNotNull(uri);
-        this.uri = uri;
+        this.uri = checkNotNull(uri);
+    }
+
+    public void updateUri(URI newUri) {
+        uri = checkNotNull(newUri);
     }
 
     public boolean contains(URI uri) {
@@ -34,7 +37,7 @@ public class URIClipboardHolder extends ClipboardHolder {
     }
 
     public Set<URI> getURIs() {
-        return Collections.singleton(uri);
+        return Collections.singleton(getUri());
     }
 
     public URI getURI(Clipboard clipboard) {

@@ -27,21 +27,26 @@ public class SchematicStreamer extends NBTStreamer {
     }
 
     public void addBlockReaders() {
-        NBTStreamReader initializer = new NBTStreamReader<Integer, Integer>() {
+        addReader("Schematic.Blocks.?", new NBTStreamReader<Integer, Integer>() {
             @Override
-            public void run(Integer length, Integer type) {
-                setupClipboard(length);
+            public void run(Integer count, Integer type) {
+                blockCount = count;
+                setupClipboard(count);
             }
-        };
-        NBTStreamReader initializer2 = new NBTStreamReader<Integer, Integer>() {
+        });
+        addReader("Schematic.Data.?", new NBTStreamReader<Integer, Integer>() {
             @Override
-            public void run(Integer length, Integer type) {
-                setupClipboard(length*2);
+            public void run(Integer count, Integer type) {
+                dataCount = count;
+                setupClipboard(count);
             }
-        };
-        addReader("Schematic.Blocks.?", initializer);
-        addReader("Schematic.Data.?", initializer);
-        addReader("Schematic.AddBlocks.?", initializer2);
+        });
+        addReader("Schematic.AddBlocks.?", new NBTStreamReader<Integer, Integer>() {
+            @Override
+            public void run(Integer count, Integer type) {
+                setupClipboard(count * 2);
+            }
+        });
         addReader("Schematic.Blocks.#", new ByteReader() {
             @Override
             public void run(int index, int value) {
@@ -69,17 +74,17 @@ public class SchematicStreamer extends NBTStreamer {
         ByteReader biomeReader = new ByteReader() {
             @Override
             public void run(int index, int value) {
-                fc.setBiome(index, value);
+                biomes[index] = (byte) value;
             }
         };
-        NBTStreamReader<Integer, Integer> initializer23 = new NBTStreamReader<Integer, Integer>() {
+        NBTStreamReader<Integer, Integer> biomeLength = new NBTStreamReader<Integer, Integer>() {
             @Override
-            public void run(Integer value1, Integer value2) {
-                if (fc == null) setupClipboard(length * width * height);
+            public void run(Integer count, Integer type) {
+                biomes = new byte[count];
             }
         };
-        addReader("Schematic.AWEBiomes.?", initializer23);
-        addReader("Schematic.Biomes.?", initializer23);
+        addReader("Schematic.AWEBiomes.?", biomeLength);
+        addReader("Schematic.Biomes.?", biomeLength);
         addReader("Schematic.AWEBiomes.#", biomeReader); // AWE stores as an int[]
         addReader("Schematic.Biomes.#", biomeReader); // FAWE stores as a byte[] (4x smaller)
 
@@ -119,19 +124,19 @@ public class SchematicStreamer extends NBTStreamer {
         addReader("Schematic.Height", new RunnableVal2<Integer, Short>() {
             @Override
             public void run(Integer index, Short value) {
-                height = (value);
+                height = value & 0xffff;
             }
         });
         addReader("Schematic.Width", new RunnableVal2<Integer, Short>() {
             @Override
             public void run(Integer index, Short value) {
-                width = (value);
+                width = value & 0xffff;
             }
         });
         addReader("Schematic.Length", new RunnableVal2<Integer, Short>() {
             @Override
             public void run(Integer index, Short value) {
-                length = (value);
+                length = value & 0xffff;
             }
         });
         addReader("Schematic.WEOriginX", new RunnableVal2<Integer, Integer>() {
@@ -175,6 +180,9 @@ public class SchematicStreamer extends NBTStreamer {
     private int height;
     private int width;
     private int length;
+    private int blockCount = -1;
+    private int dataCount = -1;
+    private byte[] biomes;
 
     private int originX;
     private int originY;
@@ -220,15 +228,32 @@ public class SchematicStreamer extends NBTStreamer {
     }
 
     public Clipboard getClipboard() throws IOException {
+        return getClipboard(true);
+    }
+
+    public Clipboard getClipboard(boolean closeInput) throws IOException {
         try {
             addDimensionReaders();
             addBlockReaders();
-            readFully();
+            readFully(closeInput);
+            long volume = (long) width * height * length;
+            if (width <= 0 || height <= 0 || length <= 0 || volume > Integer.MAX_VALUE
+                    || fc == null || blockCount != volume || (dataCount >= 0 && dataCount != volume)) {
+                throw new IOException("Schematic dimensions do not match its block data");
+            }
             Vector min = new Vector(originX, originY, originZ);
             Vector offset = new Vector(offsetX, offsetY, offsetZ);
             Vector origin = min.subtract(offset);
             Vector dimensions = new Vector(width, height, length);
             fc.setDimensions(dimensions);
+            if (biomes != null && biomes.length != 0) {
+                if (biomes.length != width * length) {
+                    throw new IOException("Schematic dimensions do not match its biome data");
+                }
+                for (int index = 0; index < biomes.length; index++) {
+                    fc.setBiome(index, biomes[index] & 0xff);
+                }
+            }
             CuboidRegion region = new CuboidRegion(min, min.add(width, height, length).subtract(Vector.ONE));
             clipboard.init(region, fc);
             clipboard.setOrigin(origin);

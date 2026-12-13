@@ -453,15 +453,17 @@ public class SelectionCommands {
         try {
             Region region = session.getSelection(player.getWorld());
             int oldSize = region.getArea();
-            if (reverseChange == 0) {
-                for (Vector dir : dirs) {
-                    region.contract(dir.multiply(change));
-                }
-            } else {
-                for (Vector dir : dirs) {
-                    region.contract(dir.multiply(change), dir.multiply(-reverseChange));
+            if (change < 0 || reverseChange < 0) {
+                throw new RegionOperationException("Contraction amounts must be non-negative.");
+            }
+            List<Vector> changes = new ArrayList<>();
+            for (Vector dir : dirs) {
+                changes.add(dir.multiply(change));
+                if (reverseChange != 0) {
+                    changes.add(dir.multiply(-(double) reverseChange));
                 }
             }
+            region.contract(changes.toArray(new Vector[changes.size()]));
             session.getRegionSelector(player.getWorld()).learnChanges();
             int newSize = region.getArea();
 

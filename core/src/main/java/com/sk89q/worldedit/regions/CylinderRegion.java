@@ -287,19 +287,33 @@ public class CylinderRegion extends AbstractRegion implements FlatRegion {
      */
     @Override
     public void contract(Vector... changes) throws RegionOperationException {
-        center = center.subtract(calculateDiff2D(changes)).toBlockVector2D();
+        Vector2D newCenter = center.subtract(calculateDiff2D(changes));
         Vector2D newRadius = radius.subtract(calculateChanges2D(changes));
-        radius = Vector2D.getMaximum(new Vector2D(1.5, 1.5), newRadius).toBlockVector2D();
-        this.radiusInverse = Vector2D.ONE.divide(radius);
+        long contractedMin = minY;
+        long contractedMax = maxY;
         for (Vector change : changes) {
-            int height = maxY - minY;
             int changeY = change.getBlockY();
             if (changeY > 0) {
-                minY += Math.min(height, changeY);
+                contractedMin += changeY;
             } else {
-                maxY += Math.max(-height, changeY);
+                contractedMax += changeY;
             }
         }
+        if (!(newRadius.getX() >= Math.min(1.5, radius.getX())
+                && newRadius.getZ() >= Math.min(1.5, radius.getZ())
+                && contractedMin <= contractedMax)) {
+            throw new RegionOperationException("Cannot contract past the minimum cylinder radius or height.");
+        }
+        double shrinkX = radius.getX() - newRadius.getX();
+        double shrinkZ = radius.getZ() - newRadius.getZ();
+        double inverseX = radiusInverse.getX();
+        double inverseZ = radiusInverse.getZ();
+        center = newCenter.toBlockVector2D();
+        radius = newRadius.toBlockVector2D();
+        radiusInverse = new Vector2D(shrinkX == 0 ? inverseX : 1 / (1 / inverseX - shrinkX),
+                shrinkZ == 0 ? inverseZ : 1 / (1 / inverseZ - shrinkZ));
+        minY = (int) contractedMin;
+        maxY = (int) contractedMax;
     }
 
     @Override

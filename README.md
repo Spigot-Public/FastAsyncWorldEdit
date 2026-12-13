@@ -1,15 +1,19 @@
 # FastAsyncWorldEdit 1.0.0
 
-A MineagePvP-Spigot build of legacy FastAsyncWorldEdit for Minecraft 1.8.8, based on DawningW build #1292. The release pairs with **WorldEdit Bukkit 6.1.7.2**.
+A MineagePvP-Spigot build of legacy FastAsyncWorldEdit with a bundled WorldEdit 1.0.0 backport for Minecraft 1.8.8.
 
 ## Download and install
 
-Get `FastAsyncWorldEdit-1.0.0.jar` from the [GitHub release](https://github.com/MineagePvP-Spigot/FastAsyncWorldEdit/releases/tag/1.0.0). Place one FAWE JAR alongside WorldEdit 6.1.7.2 in your Bukkit server's `plugins/` folder during a normal server shutdown.
+Download the tested [FastAsyncWorldEdit 1.0.0 release](https://github.com/MineagePvP-Spigot/FastAsyncWorldEdit/releases/tag/1.0.0). Stop the server and place one FAWE JAR in `plugins/`. If WorldEdit is missing, FAWE checks the bundled copy and installs it as `plugins/WorldEdit.jar` during startup. An installed WorldEdit takes precedence, including a JAR saved under another filename.
 
-The latest release was tested with WineSpigot and PaperSpigot 1.8.8. Its Factions integration was also tested on WineSpigot with compatible MassiveCore and Factions builds. For WorldGuard, ordinary bounded owner and member edits were verified with the Mineage WorldGuard 1.0.0 build. FAWE's legacy region integration has limited enforcement of nested WorldGuard priorities.
+To switch from an older WorldEdit to the bundled build, move the older JAR out of `plugins/` before starting. Keep the `plugins/WorldEdit/` data directory for your settings and schematics. If a plugin declares a hard dependency on WorldEdit and must load on the first boot of a fresh server, put the standalone `WorldEdit-1.0.0.jar` from the same release in `plugins/` before starting.
+
+First boot and restart were verified on Spigot, PaperSpigot, TacoSpigot, and WineSpigot 1.8.8. The WineSpigot test enabled both editors and WorldGuard and verified edits and undo/redo after restart.
 
 ## Source and build
 
-[BACKPORT.md](BACKPORT.md) explains the build inputs, changes, and reproducible Bukkit packaging. The original build workflows are archived in [legacy-ci](legacy-ci). [UPSTREAM-README.md](UPSTREAM-README.md) contains the inherited project documentation.
+- [FastAsyncWorldEdit backport guide](BACKPORT.md) documents the Bukkit build and provenance.
+- [WorldEdit source](worldedit/) and the [WorldEdit backport guide](worldedit/MINEAGE-BACKPORT.md) cover the bundled plugin and standalone build.
+- [Upstream FAWE documentation](UPSTREAM-README.md) and [archived build workflows](legacy-ci/) are provided for reference.
 
-This is a community legacy build. Credits and project history are available through [DawningW's source](https://github.com/DawningW/FastAsyncWorldedit-Legacy/tree/41c4ef8) and the [original FastAsyncWorldEdit project](https://github.com/IntellectualSites/FastAsyncWorldedit-Legacy). The [license](LICENSE) and source notices accompany the release.
+The source trees retain their original notices and licenses. See the [FastAsyncWorldEdit license](LICENSE) and the [WorldEdit license](worldedit/LICENSE.txt).

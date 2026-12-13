@@ -23,6 +23,10 @@ import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
@@ -54,7 +58,7 @@ public class DiskOptimizedClipboard extends FaweClipboard implements Closeable {
 
     private final HashMap<IntegerTrio, CompoundTag> nbtMap;
     private final HashSet<ClipboardEntity> entities;
-    private final File file;
+    private File file;
 
     private RandomAccessFile braf;
     private MappedByteBuffer mbb;
@@ -91,6 +95,81 @@ public class DiskOptimizedClipboard extends FaweClipboard implements Closeable {
 
     public File getFile() {
         return file;
+    }
+
+    public void reopen() throws IOException {
+        if (mbb != null) {
+            return;
+        }
+        RandomAccessFile opened = new RandomAccessFile(file, "rw");
+        FileChannel channel = opened.getChannel();
+        try {
+            MappedByteBuffer buffer = channel.map(FileChannel.MapMode.READ_WRITE, 0, opened.length());
+            braf = opened;
+            fc = channel;
+            mbb = buffer;
+        } catch (IOException | RuntimeException failure) {
+            try {
+                opened.close();
+            } catch (IOException closing) {
+                failure.addSuppressed(closing);
+            }
+            throw new IOException("Could not reopen disk clipboard " + file, failure);
+        }
+    }
+
+    public void commitTo(File destination) throws IOException {
+        close();
+        if (mbb != null) {
+            throw new IOException("Could not close the staged clipboard");
+        }
+        File stagedFile = file;
+        Path target = destination.toPath();
+        Path backup = null;
+        boolean retainBackup = false;
+        try {
+            if (Files.exists(target)) {
+                if (!Files.isRegularFile(target)) {
+                    throw new IOException("Clipboard destination is not a regular file");
+                }
+                backup = Files.createTempFile(target.toAbsolutePath().getParent(), ".fawe-clipboard-", ".bak");
+                Files.copy(target, backup, StandardCopyOption.REPLACE_EXISTING);
+            }
+            replace(stagedFile.toPath(), target);
+            file = destination;
+            try {
+                reopen();
+            } catch (IOException reopening) {
+                try {
+                    if (backup != null) {
+                        replace(backup, target);
+                    } else {
+                        Files.deleteIfExists(target);
+                    }
+                    file = stagedFile;
+                } catch (IOException rollback) {
+                    retainBackup = true;
+                    reopening.addSuppressed(new IOException("Could not restore the previous clipboard from " + backup, rollback));
+                }
+                throw reopening;
+            }
+        } finally {
+            if (!retainBackup && backup != null) {
+                try {
+                    Files.deleteIfExists(backup);
+                } catch (IOException cleanup) {
+                    MainUtil.handleError(cleanup);
+                }
+            }
+        }
+    }
+
+    private static void replace(Path source, Path destination) throws IOException {
+        try {
+            Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException ignored) {
+            Files.move(source, destination, StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     private void init() throws IOException {

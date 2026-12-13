@@ -2,6 +2,8 @@ package com.boydti.fawe.object.clipboard;
 
 import com.boydti.fawe.object.schematic.StructureFormat;
 import com.google.common.io.ByteSource;
+import com.google.common.io.Files;
+import java.io.File;
 import com.sk89q.worldedit.extent.clipboard.BlockArrayClipboard;
 import com.sk89q.worldedit.extent.clipboard.Clipboard;
 import com.sk89q.worldedit.extent.clipboard.io.ClipboardFormat;
@@ -13,7 +15,7 @@ import java.net.URI;
 import java.util.UUID;
 
 public class LazyClipboardHolder extends URIClipboardHolder {
-    private final ByteSource source;
+    private ByteSource source;
     private final ClipboardFormat format;
     private final UUID uuid;
     private Clipboard clipboard;
@@ -60,6 +62,18 @@ public class LazyClipboardHolder extends URIClipboardHolder {
     @Override
     public URI getURI(Clipboard clipboard) {
         return (this.clipboard == clipboard) ? getUri() : null;
+    }
+
+    public synchronized Clipboard getLoadedClipboard() {
+        return clipboard;
+    }
+
+    @Override
+    public synchronized void updateUri(URI newUri) {
+        if ("file".equals(newUri.getScheme())) {
+            source = Files.asByteSource(new File(newUri));
+        }
+        super.updateUri(newUri);
     }
 
     @Override

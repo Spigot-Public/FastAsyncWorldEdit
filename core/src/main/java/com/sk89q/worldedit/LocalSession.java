@@ -27,6 +27,7 @@ import com.boydti.fawe.object.FaweLimit;
 import com.boydti.fawe.object.FaweOutputStream;
 import com.boydti.fawe.object.FawePlayer;
 import com.boydti.fawe.object.brush.visualization.VirtualWorld;
+import com.boydti.fawe.object.changeset.AbstractDelegateChangeSet;
 import com.boydti.fawe.object.changeset.AnvilHistory;
 import com.boydti.fawe.object.changeset.DiskStorageHistory;
 import com.boydti.fawe.object.changeset.FaweChangeSet;
@@ -99,7 +100,7 @@ public class LocalSession implements TextureHolder {
 
     });
     private transient volatile Integer historyNegativeIndex;
-    private transient ClipboardHolder clipboard;
+    private transient volatile ClipboardHolder clipboard;
     private transient boolean toolControl = true;
     private transient boolean superPickaxe = false;
     private transient BlockTool pickaxeMode = new SinglePickaxe();
@@ -169,6 +170,10 @@ public class LocalSession implements TextureHolder {
      * @return If any loading occured
      */
     public boolean loadSessionHistoryFromDisk(UUID uuid, World world) {
+        return loadSessionHistoryFromDisk(uuid, world, null);
+    }
+
+    private boolean loadSessionHistoryFromDisk(UUID uuid, World world, @Nullable ChangeSet pendingChangeSet) {
         if (world == null || uuid == null) {
             return false;
         }
@@ -183,7 +188,7 @@ public class LocalSession implements TextureHolder {
             history.clear();
             currentWorld = world;
             // Load history
-            if (loadHistoryChangeSets(uuid, currentWorld)) {
+            if (loadHistoryChangeSets(uuid, currentWorld, pendingChangeSet)) {
                 loadHistoryNegativeIndex(uuid, currentWorld);
                 return true;
             }
@@ -192,9 +197,15 @@ public class LocalSession implements TextureHolder {
         return false;
     }
 
-    private boolean loadHistoryChangeSets(UUID uuid, World world) {
+    private boolean loadHistoryChangeSets(UUID uuid, World world, @Nullable ChangeSet pendingChangeSet) {
         SparseBitSet set = new SparseBitSet();
         final File folder = MainUtil.getFile(Fawe.imp().getDirectory(), Settings.IMP.PATHS.HISTORY + File.separator + Fawe.imp().getWorldName(world) + File.separator + uuid);
+        // The first remembered edit can already be on disk. Load the old entries before applying the saved redo count.
+        while (pendingChangeSet instanceof AbstractDelegateChangeSet) {
+            pendingChangeSet = ((AbstractDelegateChangeSet) pendingChangeSet).getParent();
+        }
+        DiskStorageHistory pending = pendingChangeSet instanceof DiskStorageHistory ? (DiskStorageHistory) pendingChangeSet : null;
+        final int pendingIndex = pending != null && folder.equals(pending.getBDFile().getParentFile()) ? pending.getIndex() : -1;
         if (folder.isDirectory()) {
             folder.listFiles(new FileFilter() {
                 @Override
@@ -208,13 +219,14 @@ public class LocalSession implements TextureHolder {
                         int i = name.lastIndexOf('.');
                         if (i != -1) val = StringMan.toInteger(name, 0, i);
                     }
-                    if (val != null) set.set(val);
+                    if (val != null && val != pendingIndex) set.set(val);
                     return false;
                 }
             });
         }
         if (!set.isEmpty()) {
-            historySize = MainUtil.getTotalSize(folder.toPath());
+            long pendingSize = pendingIndex == -1 ? 0 : pending.getSizeOnDisk();
+            historySize = Math.max(0, MainUtil.getTotalSize(folder.toPath()) - pendingSize);
             for (int index = set.nextSetBit(0); index != -1; index = set.nextSetBit(index + 1)) {
                 history.add(index);
             }
@@ -277,7 +289,7 @@ public class LocalSession implements TextureHolder {
     /**
      * Set this session as dirty.
      */
-    private void setDirty() {
+    public void setDirty() {
         dirty.set(true);
     }
 
@@ -411,7 +423,7 @@ public class LocalSession implements TextureHolder {
         if (changeSet.size() == 0) {
             return;
         }
-        loadSessionHistoryFromDisk(player.getUniqueId(), world);
+        loadSessionHistoryFromDisk(player.getUniqueId(), world, changeSet);
         if (changeSet instanceof FaweChangeSet) {
             discardRedoHistory();
         }
@@ -446,7 +458,7 @@ public class LocalSession implements TextureHolder {
 
         FawePlayer fp = editSession.getPlayer();
         if (fp != null) {
-            loadSessionHistoryFromDisk(fp.getUUID(), editSession.getWorld());
+            loadSessionHistoryFromDisk(fp.getUUID(), editSession.getWorld(), changeSet);
         }
         // Destroy any sessions after this undo point
         if (append) {
@@ -771,10 +783,11 @@ public class LocalSession implements TextureHolder {
      * @throws EmptyClipboardException thrown if no clipboard is set
      */
     public ClipboardHolder getClipboard() throws EmptyClipboardException {
-        if (clipboard == null) {
+        ClipboardHolder holder = clipboard;
+        if (holder == null) {
             throw new EmptyClipboardException();
         }
-        return clipboard;
+        return holder;
     }
 
     @Nullable
@@ -807,7 +820,7 @@ public class LocalSession implements TextureHolder {
      *
      * @param clipboard the clipboard, or null if the clipboard is to be cleared
      */
-    public void setClipboard(@Nullable ClipboardHolder clipboard) {
+    public synchronized void setClipboard(@Nullable ClipboardHolder clipboard) {
         if (this.clipboard == clipboard) return;
 
         if (this.clipboard != null) {

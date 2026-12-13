@@ -128,7 +128,12 @@ public class SchemVis extends ImmutableVirtualWorld {
                             File file = new File(cachedFile.getParentFile(), filename.substring(1, filename.length() - 7));
                             URI uri = file.toURI();
                             ClipboardFormat format = ClipboardFormat.findByFile(file);
-                            format.hold(player, uri, new FileInputStream(file));
+                            if (format == null) {
+                                throw new IOException("Unknown schematic format: " + file.getName());
+                            }
+                            try (FileInputStream input = new FileInputStream(file)) {
+                                format.hold(player, uri, input);
+                            }
                             BBC.SCHEMATIC_LOADED.send(player, filename);
                             session.setVirtualWorld(null);
                             return;

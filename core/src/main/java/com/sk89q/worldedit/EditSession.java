@@ -1584,6 +1584,8 @@ public class EditSession extends AbstractDelegateExtent implements HasFaweQueue,
             Vector pos2 = region.getMaximumPoint();
             boolean contains = false;
             for (Region current : regionExtent.getRegions()) {
+                // Opposite corners only prove containment for an actual cuboid mask.
+                if (!(current instanceof CuboidRegion)) continue;
                 if (current.contains((int) pos1.getX(), pos1.getBlockY(), pos1.getBlockZ()) && current.contains(pos2.getBlockX(), pos2.getBlockY(), pos2.getBlockZ())) {
                     contains = true;
                     break;

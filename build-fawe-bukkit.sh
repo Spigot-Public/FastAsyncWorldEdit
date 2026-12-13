@@ -3,8 +3,8 @@
 # overlays them on the exact DawningW Bukkit release.
 set -euo pipefail
 
-if [[ $# != 6 ]]; then
-    echo "Usage: $0 BASE_FAWE_JAR SPIGOT_1_8_8_JAR WORLDEDIT_6_1_7_2_JAR FACTIONS_2_13_7_JAR MASSIVECORE_2_14_0_JAR OUTPUT_JAR" >&2
+if [[ $# != 7 ]]; then
+    echo "Usage: $0 BASE_FAWE_JAR SPIGOT_1_8_8_JAR BUNDLED_WORLDEDIT_1_0_0_JAR FACTIONS_2_13_7_JAR MASSIVECORE_2_14_0_JAR WORLDGUARD_6_JAR OUTPUT_JAR" >&2
     exit 2
 fi
 
@@ -14,9 +14,10 @@ spigot=$2
 worldedit=$3
 factions=$4
 massivecore=$5
-output=$6
+worldguard=$6
+output=$7
 baseline_hash=60bcbeb5abb0b1698c89c7b6d7e017d806a3866b2ce4c4bed2591719a9a42188
-worldedit_hash=711be37301a327aba4e347131875d0564dbfdc2f41053a12db97f0234661778b
+worldedit_hash=ecbfb3d64fd99faeb5ea774f60e9fa93b855ce466d225f6af54fb008c86206b5
 
 if command -v sha256sum >/dev/null 2>&1; then
     sha256() { sha256sum "$1" | cut -d ' ' -f 1; }
@@ -28,7 +29,7 @@ if [[ $(sha256 "$baseline") != "$baseline_hash" ]]; then
     exit 1
 fi
 if [[ $(sha256 "$worldedit") != "$worldedit_hash" ]]; then
-    echo "Expected WorldEdit Bukkit 6.1.7.2." >&2
+    echo "Expected the matching Mineage WorldEdit 1.0.0 backport JAR." >&2
     exit 1
 fi
 if [[ -e "$output" ]]; then
@@ -69,7 +70,7 @@ done < "$source_directory/bukkit-patch-sources.txt"
 
 "$java8/bin/javac" -encoding UTF-8 -source 8 -target 8 -parameters -proc:none -implicit:none \
     -sourcepath "$build_directory/empty-source" \
-    -classpath "$baseline:$spigot:$worldedit:$factions:$massivecore:$source_directory/core/lib/plotsquared-api-3.830.jar" \
+    -classpath "$baseline:$spigot:$worldedit:$factions:$massivecore:$worldguard:$source_directory/core/lib/plotsquared-api-3.830.jar" \
     -d "$build_directory/classes" "${sources[@]}"
 
 # Drop the whole family of classes for each rebuilt top-level class. This also
@@ -93,6 +94,8 @@ fi
 
 cp "$source_directory/bukkit/src/main/resources/plugin.yml" "$build_directory/classes/plugin.yml"
 cp "$source_directory/core/src/main/resources/fawe.properties" "$build_directory/classes/fawe.properties"
+mkdir -p "$build_directory/classes/META-INF/fawe"
+cp "$worldedit" "$build_directory/classes/META-INF/fawe/WorldEdit-1.0.0.jar"
 "$java8/bin/jar" uf "$candidate" -C "$build_directory/classes" .
 unzip -tq "$candidate"
 cp "$candidate" "$output"

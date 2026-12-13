@@ -165,7 +165,7 @@ public class Polygonal2DRegionSelector extends com.sk89q.worldedit.regions.Polyg
 
             Optional<Integer> vertexLimit = limits.getPolygonVertexLimit();
 
-            if (vertexLimit.isPresent() && points.size() > vertexLimit.get()) {
+            if (vertexLimit.isPresent() && points.size() >= vertexLimit.get()) {
                 return false;
             }
         }

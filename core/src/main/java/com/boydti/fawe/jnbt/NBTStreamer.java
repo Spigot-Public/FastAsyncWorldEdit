@@ -22,13 +22,19 @@ public class NBTStreamer {
      * @throws IOException
      */
     public void readFully() throws IOException {
+        readFully(true);
+    }
+
+    protected void readFully(boolean closeInput) throws IOException {
         is.readNamedTagLazy(new RunnableVal2<String, RunnableVal2>() {
             @Override
             public void run(String node, RunnableVal2 result) {
                 this.value2 = readers.get(node);
             }
         });
-        is.close();
+        if (closeInput) {
+            is.close();
+        }
     }
 
     /**

@@ -99,7 +99,12 @@ public class WorldEditCommands {
     )
     @CommandPermissions("worldedit.reload")
     public void reload(Actor actor) throws WorldEditException {
-        we.getServer().reload();
+        try {
+            we.getServer().reload();
+        } catch (IllegalStateException e) {
+            actor.printError("Could not reload WorldEdit configuration: " + e.getMessage());
+            return;
+        }
         we.getEventBus().post(new ConfigurationLoadEvent(we.getPlatformManager().queryCapability(Capability.CONFIGURATION).getConfiguration()));
         Fawe.get().setupConfigs();
         actor.print(BBC.getPrefix() + "Reloaded WorldEdit " + we.getVersion() + " and FAWE (" + Fawe.get().getVersion() + ")");

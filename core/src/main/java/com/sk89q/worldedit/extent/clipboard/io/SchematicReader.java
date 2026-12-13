@@ -25,8 +25,10 @@ import com.boydti.fawe.jnbt.SchematicStreamer;
 import com.sk89q.jnbt.CompoundTag;
 import com.sk89q.jnbt.NBTInputStream;
 import com.sk89q.jnbt.Tag;
+import com.sk89q.worldedit.extent.clipboard.BlockArrayClipboard;
 import com.sk89q.worldedit.extent.clipboard.Clipboard;
 import com.sk89q.worldedit.world.registry.WorldData;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Map;
@@ -40,10 +42,11 @@ import static com.google.common.base.Preconditions.checkNotNull;
 /**
  * Reads schematic files based that are compatible with MCEdit and other editors.
  */
-public class SchematicReader implements ClipboardReader {
+public class SchematicReader implements ClipboardReader, Closeable {
 
     private static final Logger log = Logger.getLogger(SchematicReader.class.getCanonicalName());
-    private NBTInputStream inputStream;
+    private final NBTInputStream inputStream;
+    private final InputStream decodedStream;
     private InputStream rootStream;
 
     /**
@@ -52,8 +55,32 @@ public class SchematicReader implements ClipboardReader {
      * @param inputStream the input stream to read from
      */
     public SchematicReader(NBTInputStream inputStream) {
-        checkNotNull(inputStream);
-        this.inputStream = inputStream;
+        this(inputStream, null);
+    }
+
+    SchematicReader(NBTInputStream inputStream, InputStream decodedStream) {
+        this.inputStream = checkNotNull(inputStream);
+        this.decodedStream = decodedStream;
+    }
+
+    Clipboard readStrictly(UUID clipboardId) throws IOException {
+        Clipboard clipboard = new SchematicStreamer(inputStream, clipboardId).getClipboard(false);
+        try {
+            if (decodedStream != null && decodedStream.read() != -1) {
+                throw new IOException("Unexpected data after the schematic");
+            }
+            return clipboard;
+        } catch (IOException failure) {
+            if (clipboard instanceof BlockArrayClipboard) {
+                ((BlockArrayClipboard) clipboard).close();
+            }
+            throw failure;
+        }
+    }
+
+    @Override
+    public void close() throws IOException {
+        inputStream.close();
     }
 
     public void setUnderlyingStream(InputStream in) {

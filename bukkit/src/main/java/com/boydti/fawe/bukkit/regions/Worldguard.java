@@ -3,25 +3,20 @@ package com.boydti.fawe.bukkit.regions;
 import com.boydti.fawe.bukkit.FaweBukkit;
 import com.boydti.fawe.bukkit.filter.WorldGuardFilter;
 import com.boydti.fawe.object.FawePlayer;
-import com.boydti.fawe.object.RegionWrapper;
 import com.boydti.fawe.regions.FaweMask;
 import com.boydti.fawe.regions.general.RegionFilter;
-import com.sk89q.worldedit.BlockVector;
 import com.sk89q.worldedit.Vector;
 import com.sk89q.worldedit.regions.AbstractRegion;
-import com.sk89q.worldedit.regions.CuboidRegion;
-import com.sk89q.worldedit.regions.Polygonal2DRegion;
-import com.sk89q.worldedit.regions.Region;
 import com.sk89q.worldguard.LocalPlayer;
 import com.sk89q.worldguard.bukkit.WorldGuardPlugin;
 import com.sk89q.worldguard.protection.ApplicableRegionSet;
+import com.sk89q.worldguard.protection.flags.DefaultFlag;
 import com.sk89q.worldguard.protection.managers.RegionManager;
 import com.sk89q.worldguard.protection.regions.GlobalProtectedRegion;
-import com.sk89q.worldguard.protection.regions.ProtectedCuboidRegion;
-import com.sk89q.worldguard.protection.regions.ProtectedPolygonalRegion;
 import com.sk89q.worldguard.protection.regions.ProtectedRegion;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Listener;
 import org.bukkit.plugin.Plugin;
@@ -96,63 +91,49 @@ public class Worldguard extends BukkitMaskManager implements Listener {
         final Player player = fp.parent;
         final com.sk89q.worldguard.LocalPlayer localplayer = this.worldguard.wrapPlayer(player);
         final Location location = player.getLocation();
-        final ProtectedRegion myregion = this.getRegion(localplayer, location);
-        if (myregion != null) {
-            final Location pos1;
-            final Location pos2;
-            if (myregion.getId().equals("__global__")) {
-                pos1 = new Location(location.getWorld(), Integer.MIN_VALUE, 0, Integer.MIN_VALUE);
-                pos2 = new Location(location.getWorld(), Integer.MAX_VALUE, 255, Integer.MAX_VALUE);
-            } else {
-                if (myregion instanceof ProtectedCuboidRegion) {
-                    pos1 = new Location(location.getWorld(), myregion.getMinimumPoint().getBlockX(), myregion.getMinimumPoint().getBlockY(), myregion.getMinimumPoint().getBlockZ());
-                    pos2 = new Location(location.getWorld(), myregion.getMaximumPoint().getBlockX(), myregion.getMaximumPoint().getBlockY(), myregion.getMaximumPoint().getBlockZ());
-                } else {
-                    return new FaweMask(adapt(myregion), myregion.getId()) {
-                        @Override
-                        public boolean isValid(FawePlayer player, MaskType type) {
-                            return isAllowed(worldguard.wrapPlayer((Player) player.parent), myregion);
-                        }
-                    };
-                }
-            }
-            return new BukkitMask(pos1, pos2) {
-                @Override
-                public String getName() {
-                    return myregion.getId();
-                }
-
-                @Override
-                public boolean isValid(FawePlayer player, MaskType type) {
-                    return isAllowed(worldguard.wrapPlayer((Player) player.parent), myregion);
-                }
-            };
-        } else {
+        final World world = location.getWorld();
+        final RegionManager manager = worldguard.getRegionManager(world);
+        final ProtectedRegion myregion = getRegion(localplayer, location);
+        if (manager == null || myregion == null || manager.getRegion(myregion.getId()) != myregion) {
             return null;
         }
+
+        return new FaweMask(new GuardedEditRegion(world, manager, myregion, localplayer), myregion.getId()) {
+            @Override
+            public boolean isValid(FawePlayer player, MaskType type) {
+                return worldguard.getRegionManager(world) == manager
+                        && manager.getRegion(myregion.getId()) == myregion
+                        && isAllowed(worldguard.wrapPlayer((Player) player.parent), myregion);
+            }
+        };
     }
 
-    @Override
-    public RegionFilter getFilter(String world) {
-        return new WorldGuardFilter(Bukkit.getWorld(world));
-    }
+    private final class GuardedEditRegion extends AbstractRegion {
+        private final World editWorld;
+        private final RegionManager manager;
+        private final ProtectedRegion claim;
+        private final LocalPlayer player;
+        private final boolean globalClaim;
+        private final int maxY;
 
-    private static class AdaptedRegion extends AbstractRegion {
-        private final ProtectedRegion region;
-
-        public AdaptedRegion(ProtectedRegion region) {
+        GuardedEditRegion(World editWorld, RegionManager manager, ProtectedRegion claim, LocalPlayer player) {
             super(null);
-            this.region = region;
+            this.editWorld = editWorld;
+            this.manager = manager;
+            this.claim = claim;
+            this.player = player;
+            this.globalClaim = claim instanceof GlobalProtectedRegion;
+            this.maxY = editWorld.getMaxHeight() - 1;
         }
 
         @Override
         public Vector getMinimumPoint() {
-            return region.getMinimumPoint();
+            return globalClaim ? new Vector(Integer.MIN_VALUE, 0, Integer.MIN_VALUE) : claim.getMinimumPoint();
         }
 
         @Override
         public Vector getMaximumPoint() {
-            return region.getMaximumPoint();
+            return globalClaim ? new Vector(Integer.MAX_VALUE, maxY, Integer.MAX_VALUE) : claim.getMaximumPoint();
         }
 
         @Override
@@ -166,24 +147,46 @@ public class Worldguard extends BukkitMaskManager implements Listener {
         }
 
         @Override
+        public boolean isGlobal() {
+            // A global claim may still be restricted by physical regions and the effective build flag.
+            return false;
+        }
+
+        private boolean isActive() {
+            return worldguard.getRegionManager(editWorld) == manager && manager.getRegion(claim.getId()) == claim;
+        }
+
+        private boolean allows(Vector position) {
+            // Check the true claim shape before asking WorldGuard to resolve overlaps and priorities.
+            return (globalClaim || claim.contains(position))
+                    && manager.getApplicableRegions(position).testState(player, DefaultFlag.BUILD);
+        }
+
+        @Override
         public boolean contains(Vector position) {
-            return region.contains(position);
+            int y = position.getBlockY();
+            return y >= 0 && y <= maxY && isActive() && allows(position);
+        }
+
+        @Override
+        public boolean contains(int x, int z) {
+            // A biome write affects the whole column in Minecraft 1.8.8.
+            if ((!globalClaim && (claim.getMinimumPoint().getBlockY() > 0
+                    || claim.getMaximumPoint().getBlockY() < maxY)) || !isActive()) {
+                return false;
+            }
+            for (int y = 0; y <= maxY; y++) {
+                if (!allows(new Vector(x, y, z))) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 
-    private static Region adapt(ProtectedRegion region) {
-        if (region instanceof ProtectedCuboidRegion) {
-            return new CuboidRegion(region.getMinimumPoint(), region.getMaximumPoint());
-        }
-        if (region instanceof GlobalProtectedRegion) {
-            return RegionWrapper.GLOBAL();
-        }
-        if (region instanceof ProtectedPolygonalRegion) {
-            ProtectedPolygonalRegion casted = (ProtectedPolygonalRegion) region;
-            BlockVector max = region.getMaximumPoint();
-            BlockVector min = region.getMinimumPoint();
-            return new Polygonal2DRegion(null, casted.getPoints(), min.getBlockY(), max.getBlockY());
-        }
-        return new AdaptedRegion(region);
+    @Override
+    public RegionFilter getFilter(String world) {
+        return new WorldGuardFilter(Bukkit.getWorld(world));
     }
+
 }
