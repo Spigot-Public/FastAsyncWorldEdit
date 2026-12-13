@@ -1,6 +1,6 @@
 # FastAsyncWorldEdit 1.0.0
 
-A MineagePvP-Spigot build of legacy FastAsyncWorldEdit with a bundled WorldEdit 1.0.0 backport for Minecraft 1.8.8.
+FastAsyncWorldEdit with a bundled WorldEdit 1.0.0 for Minecraft 1.8.8.
 
 ## Download and install
 
