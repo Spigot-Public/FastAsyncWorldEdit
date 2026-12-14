@@ -68,6 +68,13 @@ FAWE adds the permissions below alongside the `worldedit.*` command permissions 
 | `fawe.limit.*` | Bypass configured edit limits. | Explicit grant or `fawe.bypass` |
 | `worldedit.history.undo.other`, `worldedit.history.redo.other` | Allow undo or redo against another player's edit history. | Additional access required |
 
+## Placeholders
+
+| Placeholder | Where to use it | Description |
+| --- | --- | --- |
+| `%s0`, `%s1`, and higher numbered tokens | FAWE `message.yml` | Values supplied by the specific message. Numbering starts at zero. |
+| `%s` | FAWE `message.yml` | Shorthand for the first value supplied to the message. |
+
 ## Building from source
 
 - [FastAsyncWorldEdit backport guide](BACKPORT.md) documents the Bukkit build and provenance.
