@@ -11,8 +11,9 @@ import com.sk89q.worldedit.history.change.Change;
 import com.sk89q.worldedit.world.biome.BaseBiome;
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
-import java.nio.file.Paths;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.Iterator;
@@ -44,13 +45,35 @@ public class AnvilHistory extends FaweChangeSet implements IAnvilHistory {
     @Override
     public boolean addFileChange(File originalMCAFile) {
         try {
-            Files.move(originalMCAFile.toPath(), Paths.get(folder.getPath(), originalMCAFile.getName()), StandardCopyOption.ATOMIC_MOVE);
-            if (size != -1)  size++;
+            // Never replace an existing backup or delete the original on a failed move.
+            Files.move(originalMCAFile.toPath(), folder.toPath().resolve(originalMCAFile.getName()));
+            if (size != -1) size++;
+            return true;
         } catch (IOException e) {
-            e.printStackTrace();
-            originalMCAFile.delete();
+            throw new UncheckedIOException("Unable to save region history for " + originalMCAFile, e);
         }
-        return false;
+    }
+
+    /** Back up before an atomic replacement, keeping the original live if either step fails. */
+    public void replaceFile(File original, File edited) {
+        Path backup = folder.toPath().resolve(original.getName());
+        try {
+            Files.copy(original.toPath(), backup);
+            try {
+                Files.move(edited.toPath(), original.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException failure) {
+                try {
+                    Files.deleteIfExists(backup);
+                } catch (IOException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+                throw failure;
+            }
+            if (size != -1) size++;
+        } catch (IOException e) {
+            throw new UncheckedIOException("Unable to update region " + original, e);
+        }
     }
 
     @Override
@@ -86,7 +109,9 @@ public class AnvilHistory extends FaweChangeSet implements IAnvilHistory {
     @Override
     public Iterator<Change> getIterator(boolean redo) {
         if (redo) throw new UnsupportedOperationException("Only undo operations are supported");
-        List<File> files = Arrays.asList(folder.listFiles());
+        File[] entries = folder.listFiles();
+        if (entries == null) return java.util.Collections.emptyIterator();
+        List<File> files = Arrays.asList(entries);
         final MutableAnvilChange change = new MutableAnvilChange();
         return Iterators.transform(files.iterator(), new Function<File, MutableAnvilChange>() {
             @Nullable
@@ -100,6 +125,8 @@ public class AnvilHistory extends FaweChangeSet implements IAnvilHistory {
 
     @Override
     public int size() {
-        return size == -1 ? folder.listFiles().length : size;
+        if (size != -1) return size;
+        File[] entries = folder.listFiles();
+        return entries == null ? 0 : entries.length;
     }
 }

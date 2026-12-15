@@ -1,63 +1,56 @@
 package com.boydti.fawe.object.mask;
 
+import com.sk89q.worldedit.MutableBlockVector;
 import com.sk89q.worldedit.Vector;
 import com.sk89q.worldedit.function.mask.AbstractMask;
 import com.sk89q.worldedit.function.mask.Mask2D;
 import javax.annotation.Nullable;
 
 /**
- * Restricts the
+ * Allow movement on at most two axes relative to the first block.
  */
 public class PlaneMask extends AbstractMask implements ResettableMask {
 
-    private transient int mode = -1;
-    private transient int originX = Integer.MAX_VALUE, originY = Integer.MAX_VALUE, originZ = Integer.MAX_VALUE;
+    private static final long serialVersionUID = 7539210250636729125L;
+    private transient Vector origin;
+    private transient int axes;
 
     @Override
     public boolean test(Vector vector) {
-        switch (mode) {
-            case -1:
-                originX = vector.getBlockX();
-                originY = vector.getBlockY();
-                originZ = vector.getBlockZ();
-                mode = 0;
-                return true;
-            case 0:
-            case 1:
-            case 2:
-            case 4:
-                int original = mode;
-                if (originX != vector.getBlockX()) {
-                    mode &= 1;
-                }
-                if (originY != vector.getBlockY()) {
-                    mode &= 2;
-                }
-                if (originZ != vector.getBlockZ()) {
-                    mode &= 4;
-                }
-                if (Integer.bitCount(mode) >= 3) {
-                    mode = original;
-                    return false;
-                }
-            default:
-                if (originX != vector.getBlockX() && (mode & 1) == 0) {
-                    return false;
-                }
-                if (originZ != vector.getBlockZ() && (mode & 4) == 0) {
-                    return false;
-                }
-                if (originY != vector.getBlockY() && (mode & 2) == 0) {
-                    return false;
-                }
-                return true;
-
+        if (origin == null) {
+            origin = new MutableBlockVector(vector);
+            return true;
         }
+        int updated = axes;
+        if (origin.getBlockX() != vector.getBlockX()) {
+            updated |= 1;
+        }
+        if (origin.getBlockY() != vector.getBlockY()) {
+            updated |= 2;
+        }
+        if (origin.getBlockZ() != vector.getBlockZ()) {
+            updated |= 4;
+        }
+        if (updated == 7) {
+            return false;
+        }
+        axes = updated;
+        return true;
+    }
+
+    boolean start(Vector vector, int initialAxes) {
+        if (initialAxes == 7) {
+            return false;
+        }
+        axes = initialAxes;
+        origin = new MutableBlockVector(vector);
+        return true;
     }
 
     @Override
     public void reset() {
-        mode = -1;
+        origin = null;
+        axes = 0;
     }
 
     @Nullable

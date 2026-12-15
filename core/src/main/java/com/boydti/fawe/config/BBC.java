@@ -1,12 +1,10 @@
 package com.boydti.fawe.config;
 
 import com.boydti.fawe.Fawe;
-import com.boydti.fawe.configuration.MemorySection;
 import com.boydti.fawe.configuration.file.YamlConfiguration;
 import com.boydti.fawe.object.FawePlayer;
 import com.boydti.fawe.object.PseudoRandom;
 import com.boydti.fawe.object.RunnableVal3;
-import com.boydti.fawe.util.MainUtil;
 import com.boydti.fawe.util.StringMan;
 import com.boydti.fawe.util.chat.Message;
 import com.google.gson.Gson;
@@ -14,13 +12,27 @@ import com.google.gson.reflect.TypeToken;
 import java.io.File;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
-import java.util.EnumSet;
+import java.util.EnumMap;
+import java.util.Locale;
+import java.io.IOException;
+import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Base64;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.error.YAMLException;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
+
 
 public enum BBC {
 
@@ -351,7 +363,7 @@ public enum BBC {
     /**
      * Translated
      */
-    private String s;
+    private static volatile String[] translated;
     /**
      * Default
      */
@@ -382,11 +394,8 @@ public enum BBC {
      */
     BBC(final String d, final boolean prefix, final String cat) {
         this.d = d;
-        if (this.s == null) {
-            this.s = d;
-        }
         this.prefix = prefix;
-        this.cat = cat.toLowerCase();
+        this.cat = cat.toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -395,7 +404,7 @@ public enum BBC {
      * @param d default
      */
     BBC(final String d, final String cat) {
-        this(d, true, cat.toLowerCase());
+        this(d, true, cat.toLowerCase(Locale.ROOT));
     }
 
     public String f(final Object... args) {
@@ -403,73 +412,138 @@ public enum BBC {
     }
 
     public String format(final Object... args) {
-        String m = this.s;
-        for (int i = args.length - 1; i >= 0; i--) {
-            if (args[i] == null) {
-                continue;
+        String message = s();
+        if (args == null || args.length == 0 || !message.contains("%s")) return message;
+        // Substitute the template once. A replacement value may itself contain "%s".
+        StringBuilder result = new StringBuilder(message.length());
+        int cursor = 0, token;
+        while ((token = message.indexOf("%s", cursor)) >= 0) {
+            result.append(message, cursor, token);
+            int end = token + 2;
+            int index = 0;
+            while (end < message.length() && message.charAt(end) >= '0' && message.charAt(end) <= '9') {
+                if (index < args.length) index = (int) Math.min(args.length, 10L * index + message.charAt(end) - '0');
+                end++;
             }
-            m = m.replace("%s" + i, args[i].toString());
+            if (index < args.length && args[index] != null) result.append(args[index]);
+            else result.append(message, token, end);
+            cursor = end;
         }
-        if (args.length > 0) {
-            m = m.replace("%s", args[0].toString());
-        }
-        return m;
+        return result.append(message, cursor, message.length()).toString();
     }
 
     public static void load(final File file) {
+        prepare(file).run();
+    }
+
+    /** Stage all translations before publishing one immutable snapshot. */
+    static Runnable prepare(File file) {
+        Path path = file.toPath().toAbsolutePath();
         try {
-            if (!file.exists()) {
-                file.getParentFile().mkdirs();
-                file.createNewFile();
+            Map<BBC, String> values = new EnumMap<>(BBC.class);
+            YamlConfiguration output = new YamlConfiguration();
+            if (!Files.notExists(path)) {
+                String text;
+                try {
+                    text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(Files.readAllBytes(path))).toString();
+                } catch (CharacterCodingException invalid) {
+                    throw new IllegalArgumentException("expected valid UTF-8 text", invalid);
+                }
+                if (text.startsWith("\uFEFF")) text = text.substring(1);
+                text = upgradeBundledLanguage(text);
+                Object raw = new Yaml(new SettingsLoader.UniqueKeys()).load(text);
+                if (!(raw instanceof Map)) throw new IllegalArgumentException("expected a message section");
+                collect((Map<?, ?>) raw, "", values, 0);
+                // Preserve literal dotted YAML keys next to nested sections. Interpreting
+                // dots while loading can replace an earlier sibling before defaults are added.
+                output.options().pathSeparator((char) 0);
+                output.loadFromString(text);
+                output.options().pathSeparator('.');
             }
-            final YamlConfiguration yml = YamlConfiguration.loadConfiguration(file);
-            final Set<String> keys = yml.getKeys(true);
-            final EnumSet<BBC> all = EnumSet.allOf(BBC.class);
-            final HashSet<String> allNames = new HashSet<>();
-            final HashSet<String> allCats = new HashSet<>();
-            final HashSet<String> toRemove = new HashSet<>();
-            for (final BBC c : all) {
-                allNames.add(c.name());
-                allCats.add(c.cat.toLowerCase());
-            }
-            final HashSet<BBC> captions = new HashSet<>();
             boolean changed = false;
-            for (final String key : keys) {
-                final Object value = yml.get(key);
-                if (value instanceof MemorySection) {
-                    continue;
-                }
-                final String[] split = key.split("\\.");
-                final String node = split[split.length - 1].toUpperCase();
-                final BBC caption = allNames.contains(node) ? valueOf(node) : null;
-                if (caption != null) {
-                    if (!split[0].equalsIgnoreCase(caption.cat)) {
-                        changed = true;
-                        yml.set(key, null);
-                        yml.set(caption.cat + "." + caption.name().toLowerCase(), value);
-                    }
-                    captions.add(caption);
-                    caption.s = (String) value;
-                } else {
-                    toRemove.add(key);
-                }
-            }
-            for (final String remove : toRemove) {
-                changed = true;
-                yml.set(remove, null);
-            }
-            for (final BBC caption : all) {
-                if (!captions.contains(caption)) {
+            String[] messages = new String[values().length];
+            for (BBC caption : values()) {
+                String value = values.get(caption);
+                if (value == null) {
+                    value = caption.d;
+                    output.set(caption.cat + "." + caption.name().toLowerCase(Locale.ROOT), value);
                     changed = true;
-                    yml.set(caption.cat + "." + caption.name().toLowerCase(), caption.d);
                 }
-                caption.s = StringMan.replaceFromMap(caption.s, replacements);
+                messages[caption.ordinal()] = color(value);
             }
             if (changed) {
-                yml.save(file);
+                Files.createDirectories(path.getParent());
+                Path temporary = Files.createTempFile(path.getParent(), ".fawe-message-", ".tmp");
+                try {
+                    Files.write(temporary, output.saveToString().getBytes(StandardCharsets.UTF_8));
+                    try {
+                        Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    } catch (AtomicMoveNotSupportedException unsupported) {
+                        Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } finally {
+                    Files.deleteIfExists(temporary);
+                }
             }
-        } catch (final Exception e) {
-            MainUtil.handleError(e);
+            return () -> translated = messages;
+        } catch (IOException | YAMLException | IllegalArgumentException
+                | com.boydti.fawe.configuration.InvalidConfigurationException e) {
+            throw new IllegalStateException("Invalid FAWE " + file.getName() + " - " + e.getMessage(), e);
+        }
+    }
+
+    // Only migrate exact copies of the original packaged translations. Preserve custom files.
+    private static String upgradeBundledLanguage(String text) throws IOException {
+        if (!text.startsWith("Ä±nfo:") && !text.startsWith("# 原译者")) return text;
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(text.replace("\r\n", "\n").getBytes(StandardCharsets.UTF_8));
+            String hash = Base64.getEncoder().encodeToString(digest);
+            String resource;
+            if ("qm6WVosXzw75Coz+IoCHffzDkPlBEWpn+PfoVLqDStk=".equals(hash)) resource = "/tr/message.yml";
+            else if ("uVbAb4R+SiiHXiKb+lpOef+9mEBvjaid7CQBXFrS8/A=".equals(hash)) resource = "/cn/message.yml";
+            else return text;
+            try (InputStream in = BBC.class.getResourceAsStream(resource)) {
+                if (in == null) throw new IOException("Missing " + resource);
+                try (java.util.Scanner scanner = new java.util.Scanner(in, "UTF-8")) {
+                    return scanner.useDelimiter("\\A").next();
+                }
+            }
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private static boolean isCategory(String key) {
+        String prefix = key.toLowerCase(Locale.ROOT) + ".";
+        for (BBC option : values()) {
+            if ((option.cat + ".").startsWith(prefix)) return true;
+        }
+        return false;
+    }
+
+    private static void collect(Map<?, ?> input, String path, Map<BBC, String> values, int depth) {
+        if (depth > 32) throw new IllegalArgumentException("Message sections nested too deeply");
+        for (Map.Entry<?, ?> entry : input.entrySet()) {
+            String key = String.valueOf(entry.getKey());
+            Object value = entry.getValue();
+            if (value instanceof Map && isCategory(path + key)) {
+                collect((Map<?, ?>) value, path + key + ".", values, depth + 1);
+                continue;
+            }
+            BBC caption;
+            try {
+                caption = valueOf(key.substring(key.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException unknown) {
+                if (value instanceof Map) {
+                    collect((Map<?, ?>) value, path + key + ".", values, depth + 1);
+                } else if (isCategory(path + key)) {
+                    throw new IllegalArgumentException(path + key + " expects a message section");
+                }
+                continue;
+            }
+            if (!(value instanceof String)) throw new IllegalArgumentException(path + key + " expects text");
+            if (values.put(caption, (String) value) != null) throw new IllegalArgumentException("Duplicate caption " + path + key);
         }
     }
 
@@ -496,7 +570,8 @@ public enum BBC {
     }
 
     public String s() {
-        return this.s;
+        String[] snapshot = translated;
+        return snapshot == null ? color(d) : snapshot[ordinal()];
     }
 
     public Message m(Object... args) {

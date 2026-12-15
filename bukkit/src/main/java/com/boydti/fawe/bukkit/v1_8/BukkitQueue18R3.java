@@ -17,6 +17,9 @@ import com.sk89q.jnbt.Tag;
 import com.sk89q.worldedit.world.biome.BaseBiome;
 import java.io.File;
 import java.io.IOException;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -148,108 +151,109 @@ public class BukkitQueue18R3 extends BukkitQueue_0<net.minecraft.server.v1_8_R3.
         TaskManager.IMP.sync(new RunnableVal<Boolean>() {
             @Override
             public void run(Boolean value) {
-                long start = System.currentTimeMillis();
-                long last = start;
                 synchronized (net.minecraft.server.v1_8_R3.RegionFileCache.class) {
                     World world = getWorld();
-                    if (world.getKeepSpawnInMemory()) world.setKeepSpawnInMemory(false);
-                    net.minecraft.server.v1_8_R3.ChunkProviderServer provider = nmsWorld.chunkProviderServer;
+                    // Toggling the Bukkit setter loads or unloads the entire spawn square.
+                    boolean keepSpawn = nmsWorld.keepSpawnInMemory;
+                    if (load) nmsWorld.keepSpawnInMemory = false;
+                    try {
+                        net.minecraft.server.v1_8_R3.ChunkProviderServer provider = nmsWorld.chunkProviderServer;
 
-                    boolean mustSave = false;
-                    boolean[][] chunksUnloaded = null;
-                    { // Unload chunks
-                        Iterator<net.minecraft.server.v1_8_R3.Chunk> iter = provider.a().iterator();
-                        while (iter.hasNext()) {
-                            net.minecraft.server.v1_8_R3.Chunk chunk = iter.next();
-                            if (chunk.locX >> 5 == mcaX && chunk.locZ >> 5 == mcaZ) {
-                                boolean isIn = allowed.isInChunk(chunk.locX, chunk.locZ);
-                                if (isIn) {
-                                    if (!load) {
-                                        if (saveChunks && chunk.a(false)) {
-                                            mustSave = true;
-                                            provider.saveChunk(chunk);
-                                            provider.saveChunkNOP(chunk);
+                        boolean mustSave = false;
+                        boolean[][] chunksUnloaded = null;
+                        { // Unload chunks
+                            Iterator<net.minecraft.server.v1_8_R3.Chunk> iter = provider.a().iterator();
+                            while (iter.hasNext()) {
+                                net.minecraft.server.v1_8_R3.Chunk chunk = iter.next();
+                                if (chunk.locX >> 5 == mcaX && chunk.locZ >> 5 == mcaZ) {
+                                    boolean isIn = allowed.isInChunk(chunk.locX, chunk.locZ);
+                                    if (isIn) {
+                                        if (!load) {
+                                            if (saveChunks && chunk.a(false)) {
+                                                mustSave = true;
+                                                provider.saveChunk(chunk);
+                                                provider.saveChunkNOP(chunk);
+                                            }
+                                            continue;
                                         }
-                                        continue;
+                                        iter.remove();
+                                        boolean save = saveChunks && chunk.a(false);
+                                        mustSave |= save;
+                                        chunk.bukkitChunk.unload(save, false);
+                                        if (chunksUnloaded == null) {
+                                            chunksUnloaded = new boolean[32][];
+                                        }
+                                        int relX = chunk.locX & 31;
+                                        boolean[] arr = chunksUnloaded[relX];
+                                        if (arr == null) {
+                                            arr = chunksUnloaded[relX] = new boolean[32];
+                                        }
+                                        arr[chunk.locZ & 31] = true;
                                     }
-                                    iter.remove();
-                                    boolean save = saveChunks && chunk.a(false);
-                                    mustSave |= save;
-                                    chunk.bukkitChunk.unload(save, false);
-                                    if (chunksUnloaded == null) {
-                                        chunksUnloaded = new boolean[32][];
-                                    }
-                                    int relX = chunk.locX & 31;
-                                    boolean[] arr = chunksUnloaded[relX];
-                                    if (arr == null) {
-                                        arr = chunksUnloaded[relX] = new boolean[32];
-                                    }
-                                    arr[chunk.locZ & 31] = true;
                                 }
                             }
                         }
-                    }
-                    if (mustSave) provider.c(); // TODO only the necessary chunks
+                        if (mustSave) provider.c(); // TODO only the necessary chunks
 
-                    File unloadedRegion = null;
-                    if (load && !net.minecraft.server.v1_8_R3.RegionFileCache.a.isEmpty()) {
-                        Map<File, net.minecraft.server.v1_8_R3.RegionFile> map = net.minecraft.server.v1_8_R3.RegionFileCache.a;
-                        Iterator<Map.Entry<File, net.minecraft.server.v1_8_R3.RegionFile>> iter = map.entrySet().iterator();
-                        String requiredPath = world.getName() + File.separator + "region";
-                        while (iter.hasNext()) {
-                            Map.Entry<File, net.minecraft.server.v1_8_R3.RegionFile> entry = iter.next();
-                            File file = entry.getKey();
-                            int[] regPos = MainUtil.regionNameToCoords(file.getPath());
-                            if (regPos[0] == mcaX && regPos[1] == mcaZ && file.getPath().contains(requiredPath)) {
-                                if (file.exists()) {
-                                    unloadedRegion = file;
-                                    net.minecraft.server.v1_8_R3.RegionFile regionFile = entry.getValue();
-                                    iter.remove();
-                                    try {
-                                        regionFile.c();
-                                    } catch (IOException e) {
-                                        e.printStackTrace();
+                        File unloadedRegion = null;
+                        if (load && !net.minecraft.server.v1_8_R3.RegionFileCache.a.isEmpty()) {
+                            Map<File, net.minecraft.server.v1_8_R3.RegionFile> map = net.minecraft.server.v1_8_R3.RegionFileCache.a;
+                            Iterator<Map.Entry<File, net.minecraft.server.v1_8_R3.RegionFile>> iter = map.entrySet().iterator();
+                            String requiredPath = world.getName() + File.separator + "region";
+                            while (iter.hasNext()) {
+                                Map.Entry<File, net.minecraft.server.v1_8_R3.RegionFile> entry = iter.next();
+                                File file = entry.getKey();
+                                int[] regPos = MainUtil.regionNameToCoords(file.getPath());
+                                if (regPos[0] == mcaX && regPos[1] == mcaZ && file.getPath().contains(requiredPath)) {
+                                    if (file.exists()) {
+                                        unloadedRegion = file;
+                                        net.minecraft.server.v1_8_R3.RegionFile regionFile = entry.getValue();
+                                        iter.remove();
+                                        try {
+                                            regionFile.c();
+                                        } catch (IOException e) {
+                                            e.printStackTrace();
+                                        }
                                     }
+                                    break;
                                 }
-                                break;
                             }
                         }
-                    }
-
-                    long now = System.currentTimeMillis();
-                    if (whileLocked != null) whileLocked.run();
-                    if (!load) return;
-
-                    { // Load the region again
-                        if (unloadedRegion != null && chunksUnloaded != null && unloadedRegion.exists()) {
-                            final boolean[][] finalChunksUnloaded = chunksUnloaded;
-                            TaskManager.IMP.async(() -> {
-                                int bx = mcaX << 5;
-                                int bz = mcaZ << 5;
-                                for (int x = 0; x < finalChunksUnloaded.length; x++) {
-                                    boolean[] arr = finalChunksUnloaded[x];
-                                    if (arr != null) {
-                                        for (int z = 0; z < arr.length; z++) {
-                                            if (arr[z]) {
-                                                int cx = bx + x;
-                                                int cz = bz + z;
-                                                SetQueue.IMP.addTask(new Runnable() {
-                                                    @Override
-                                                    public void run() {
-                                                        net.minecraft.server.v1_8_R3.Chunk chunk = provider.getChunkAt(cx, cz, null);
-                                                        if (chunk != null) {
-                                                            if (nmsWorld.getPlayerChunkMap().isChunkInUse(cx, cz)) {
-                                                                sendChunk(chunk, 0);
+                        try {
+                            if (whileLocked != null) whileLocked.run();
+                        } finally {
+                            if (unloadedRegion != null && chunksUnloaded != null && unloadedRegion.exists()) {
+                                final boolean[][] finalChunksUnloaded = chunksUnloaded;
+                                TaskManager.IMP.async(() -> {
+                                    int bx = mcaX << 5;
+                                    int bz = mcaZ << 5;
+                                    for (int x = 0; x < finalChunksUnloaded.length; x++) {
+                                        boolean[] arr = finalChunksUnloaded[x];
+                                        if (arr != null) {
+                                            for (int z = 0; z < arr.length; z++) {
+                                                if (arr[z]) {
+                                                    int cx = bx + x;
+                                                    int cz = bz + z;
+                                                    SetQueue.IMP.addTask(new Runnable() {
+                                                        @Override
+                                                        public void run() {
+                                                            net.minecraft.server.v1_8_R3.Chunk chunk = provider.getChunkAt(cx, cz, null);
+                                                            if (chunk != null) {
+                                                                if (nmsWorld.getPlayerChunkMap().isChunkInUse(cx, cz)) {
+                                                                    sendChunk(chunk, 0);
+                                                                }
                                                             }
                                                         }
-                                                    }
-                                                });
+                                                    });
+                                                }
                                             }
                                         }
                                     }
-                                }
-                            });
+                                });
+                            }
                         }
+                    } finally {
+                        if (load) nmsWorld.keepSpawnInMemory = keepSpawn;
                     }
                 }
             }
@@ -488,13 +492,10 @@ public class BukkitQueue18R3 extends BukkitQueue_0<net.minecraft.server.v1_8_R3.
         }
     }
 
-    private BlockPosition.MutableBlockPosition pos = new BlockPosition.MutableBlockPosition(0, 0, 0);
-
     @Override
     public CompoundTag getTileEntity(net.minecraft.server.v1_8_R3.Chunk chunk, int x, int y, int z) {
         Map<BlockPosition, TileEntity> tiles = chunk.getTileEntities();
-        pos.c(x, y, z);
-        TileEntity tile = tiles.get(pos);
+        TileEntity tile = tiles.get(new BlockPosition(x, y, z));
         return tile != null ? getTag(tile) : null;
     }
 
@@ -756,8 +757,7 @@ public class BukkitQueue18R3 extends BukkitQueue_0<net.minecraft.server.v1_8_R3.
 
     @Override
     public void relight(int x, int y, int z) {
-        pos.c(x, y, z);
-        nmsWorld.x(pos);
+        nmsWorld.x(new BlockPosition(x, y, z));
     }
 
     private WorldServer nmsWorld;
@@ -767,7 +767,7 @@ public class BukkitQueue18R3 extends BukkitQueue_0<net.minecraft.server.v1_8_R3.
         World world = super.getImpWorld();
         if (world != null) {
             this.nmsWorld = ((CraftWorld) world).getHandle();
-            return super.getImpWorld();
+            return world;
         } else {
             return null;
         }
@@ -839,15 +839,44 @@ public class BukkitQueue18R3 extends BukkitQueue_0<net.minecraft.server.v1_8_R3.
         return MathMan.pair16(block.p(), block.r());
     }
 
+    // Paper's asynchronous light engine renamed Spigot's two-argument c method.
+    // Resolve the fork-specific entry point once, without linking to either one.
+    private static final MethodHandle UPDATE_LIGHT = findLightUpdate();
+
+    private static MethodHandle findLightUpdate() {
+        MethodType type = MethodType.methodType(boolean.class, EnumSkyBlock.class, BlockPosition.class);
+        for (String name : new String[]{"updateLight", "c"}) {
+            try {
+                return MethodHandles.publicLookup().findVirtual(WorldServer.class, name, type);
+            } catch (NoSuchMethodException | IllegalAccessException ignored) {
+                // Fall back to the full update if this fork exposes neither method.
+            }
+        }
+        return null;
+    }
+
+    private void updateLight(EnumSkyBlock channel, int x, int y, int z) {
+        BlockPosition position = new BlockPosition(x, y, z);
+        if (UPDATE_LIGHT == null) {
+            nmsWorld.x(position);
+            return;
+        }
+        try {
+            boolean ignored = (boolean) UPDATE_LIGHT.invokeExact(nmsWorld, channel, position);
+        } catch (RuntimeException | Error e) {
+            throw e;
+        } catch (Throwable e) {
+            throw new IllegalStateException("Could not update " + channel + " light", e);
+        }
+    }
+
     @Override
     public void relightBlock(int x, int y, int z) {
-        pos.c(x, y, z);
-        nmsWorld.c(EnumSkyBlock.BLOCK, pos);
+        updateLight(EnumSkyBlock.BLOCK, x, y, z);
     }
 
     @Override
     public void relightSky(int x, int y, int z) {
-        pos.c(x, y, z);
-        nmsWorld.c(EnumSkyBlock.SKY, pos);
+        updateLight(EnumSkyBlock.SKY, x, y, z);
     }
 }

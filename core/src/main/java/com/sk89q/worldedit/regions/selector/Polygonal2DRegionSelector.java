@@ -19,6 +19,7 @@
 
 package com.sk89q.worldedit.regions.selector;
 
+import com.boydti.fawe.object.regions.selector.SelectorBounds;
 import com.boydti.fawe.config.BBC;
 import com.google.common.base.Optional;
 import com.sk89q.worldedit.BlockVector;
@@ -71,6 +72,7 @@ public class Polygonal2DRegionSelector extends com.sk89q.worldedit.regions.Polyg
 
     public Polygonal2DRegionSelector(Polygonal2DRegion region) {
         this.region = region;
+        learnChanges();
     }
 
     /**
@@ -99,8 +101,8 @@ public class Polygonal2DRegionSelector extends com.sk89q.worldedit.regions.Polyg
 
             List<BlockVector2D> points = oldRegion.polygonize(Integer.MAX_VALUE);
 
-            pos1 = points.get(0).toVector(minY).toBlockVector();
             region = new Polygonal2DRegion(oldRegion.getWorld(), points, minY, maxY);
+            learnChanges();
         }
     }
 
@@ -122,10 +124,9 @@ public class Polygonal2DRegionSelector extends com.sk89q.worldedit.regions.Polyg
      */
     public Polygonal2DRegionSelector(@Nullable World world, List<BlockVector2D> points, int minY, int maxY) {
         checkNotNull(points);
-        
-        final BlockVector2D pos2D = points.get(0);
-        pos1 = new BlockVector(pos2D.getX(), minY, pos2D.getZ());
-        region = new Polygonal2DRegion(world, points, minY, maxY);
+        region = points.isEmpty() ? new Polygonal2DRegion(world)
+                : new Polygonal2DRegion(world, points, minY, maxY);
+        learnChanges();
     }
 
     @Nullable
@@ -137,24 +138,44 @@ public class Polygonal2DRegionSelector extends com.sk89q.worldedit.regions.Polyg
     @Override
     public void setWorld(@Nullable World world) {
         region.setWorld(world);
+        normalizeHeight();
+        if (pos1 != null) {
+            pos1 = SelectorBounds.clamp(world, pos1).toBlockVector();
+        }
+    }
+
+    private void normalizeHeight() {
+        // Legacy WorldEdit's expandY() can leave externally supplied regions outside the world.
+        int ceiling = getWorld() == null ? 255 : getWorld().getMaxY();
+        if (region.size() > 0 && (region.getMinimumY() < 0 || region.getMaximumY() > ceiling)) {
+            // Setting either bound triggers WorldEdit's normalization of both.
+            region.setMinimumY(Math.max(0, region.getMinimumY()));
+        }
+    }
+
+    private void appendPoint(Vector position) {
+        // addPoint() recalculates the bounds. Expand first so the last point is included.
+        region.expandY(position.getBlockY());
+        region.addPoint(position);
     }
 
     @Override
     public boolean selectPrimary(Vector position, SelectorLimits limits) {
+        position = SelectorBounds.clamp(getWorld(), position);
         if (position.equals(pos1)) {
             return false;
         }
 
         pos1 = position.toBlockVector();
         region = new Polygonal2DRegion(region.getWorld());
-        region.addPoint(position);
-        region.expandY(position.getBlockY());
+        appendPoint(position);
 
         return true;
     }
 
     @Override
     public boolean selectSecondary(Vector position, SelectorLimits limits) {
+        position = SelectorBounds.clamp(getWorld(), position);
         if (region.size() > 0) {
             final List<BlockVector2D> points = region.getPoints();
 
@@ -170,9 +191,10 @@ public class Polygonal2DRegionSelector extends com.sk89q.worldedit.regions.Polyg
             }
         }
 
-        region.addPoint(position);
-        region.expandY(position.getBlockY());
-
+        appendPoint(position);
+        if (pos1 == null) {
+            pos1 = position.toBlockVector();
+        }
         return true;
     }
 
@@ -229,6 +251,11 @@ public class Polygonal2DRegionSelector extends com.sk89q.worldedit.regions.Polyg
 
     @Override
     public void learnChanges() {
+        if (region.size() == 0) {
+            pos1 = null;
+            return;
+        }
+        normalizeHeight();
         BlockVector2D pt = region.getPoints().get(0);
         pos1 = new BlockVector(pt.getBlockX(), region.getMinimumPoint().getBlockY(), pt.getBlockZ());
     }

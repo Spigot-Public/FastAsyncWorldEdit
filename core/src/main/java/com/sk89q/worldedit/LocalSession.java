@@ -32,7 +32,7 @@ import com.boydti.fawe.object.changeset.AnvilHistory;
 import com.boydti.fawe.object.changeset.DiskStorageHistory;
 import com.boydti.fawe.object.changeset.FaweChangeSet;
 import com.boydti.fawe.object.clipboard.MultiClipboardHolder;
-import com.boydti.fawe.object.collection.SparseBitSet;
+import com.boydti.fawe.object.changeset.DiskHistoryIndex;
 import com.boydti.fawe.object.extent.ResettableExtent;
 import com.boydti.fawe.util.*;
 import com.boydti.fawe.util.cui.CUI;
@@ -169,7 +169,7 @@ public class LocalSession implements TextureHolder {
      * @param world
      * @return If any loading occured
      */
-    public boolean loadSessionHistoryFromDisk(UUID uuid, World world) {
+    public synchronized boolean loadSessionHistoryFromDisk(UUID uuid, World world) {
         return loadSessionHistoryFromDisk(uuid, world, null);
     }
 
@@ -182,13 +182,14 @@ public class LocalSession implements TextureHolder {
         }
         world = WorldWrapper.unwrap(world);
         if (!world.equals(currentWorld)) {
+            saveHistoryNegativeIndex(this.uuid, currentWorld);
             this.uuid = uuid;
-            // Save history
-            saveHistoryNegativeIndex(uuid, currentWorld);
+            historyNegativeIndex = 0;
             history.clear();
             currentWorld = world;
             // Load history
-            if (loadHistoryChangeSets(uuid, currentWorld, pendingChangeSet)) {
+            historySize = 0;
+            if (Settings.IMP.HISTORY.USE_DISK && loadHistoryChangeSets(uuid, currentWorld, pendingChangeSet)) {
                 loadHistoryNegativeIndex(uuid, currentWorld);
                 return true;
             }
@@ -198,7 +199,6 @@ public class LocalSession implements TextureHolder {
     }
 
     private boolean loadHistoryChangeSets(UUID uuid, World world, @Nullable ChangeSet pendingChangeSet) {
-        SparseBitSet set = new SparseBitSet();
         final File folder = MainUtil.getFile(Fawe.imp().getDirectory(), Settings.IMP.PATHS.HISTORY + File.separator + Fawe.imp().getWorldName(world) + File.separator + uuid);
         // The first remembered edit can already be on disk. Load the old entries before applying the saved redo count.
         while (pendingChangeSet instanceof AbstractDelegateChangeSet) {
@@ -206,34 +206,10 @@ public class LocalSession implements TextureHolder {
         }
         DiskStorageHistory pending = pendingChangeSet instanceof DiskStorageHistory ? (DiskStorageHistory) pendingChangeSet : null;
         final int pendingIndex = pending != null && folder.equals(pending.getBDFile().getParentFile()) ? pending.getIndex() : -1;
-        if (folder.isDirectory()) {
-            folder.listFiles(new FileFilter() {
-                @Override
-                public boolean accept(File pathname) {
-                    String name = pathname.getName();
-                    Integer val = null;
-                    if (pathname.isDirectory()) {
-                        val = StringMan.toInteger(name, 0, name.length());
-
-                    } else {
-                        int i = name.lastIndexOf('.');
-                        if (i != -1) val = StringMan.toInteger(name, 0, i);
-                    }
-                    if (val != null && val != pendingIndex) set.set(val);
-                    return false;
-                }
-            });
-        }
-        if (!set.isEmpty()) {
-            long pendingSize = pendingIndex == -1 ? 0 : pending.getSizeOnDisk();
-            historySize = Math.max(0, MainUtil.getTotalSize(folder.toPath()) - pendingSize);
-            for (int index = set.nextSetBit(0); index != -1; index = set.nextSetBit(index + 1)) {
-                history.add(index);
-            }
-        } else {
-            historySize = 0;
-        }
-        return !set.isEmpty();
+        DiskHistoryIndex index = DiskHistoryIndex.scan(folder, pendingIndex);
+        historySize = index.bytes();
+        history.addAll(index.entries());
+        return !history.isEmpty();
     }
 
     private void loadHistoryNegativeIndex(UUID uuid, World world) {
@@ -242,12 +218,11 @@ public class LocalSession implements TextureHolder {
         }
         File file = MainUtil.getFile(Fawe.imp().getDirectory(), Settings.IMP.PATHS.HISTORY + File.separator + Fawe.imp().getWorldName(world) + File.separator + uuid + File.separator + "index");
         if (file.exists()) {
-            try {
-                FaweInputStream is = new FaweInputStream(new FileInputStream(file));
+            try (FaweInputStream is = new FaweInputStream(new FileInputStream(file))) {
                 historyNegativeIndex = Math.min(Math.max(0, is.readInt()), history.size());
-                is.close();
             } catch (IOException e) {
-                e.printStackTrace();
+                historyNegativeIndex = 0;
+                Fawe.debug("Ignoring unreadable redo cursor " + file + ": " + e.getMessage());
             }
         } else {
             historyNegativeIndex = 0;
@@ -302,10 +277,10 @@ public class LocalSession implements TextureHolder {
     }
 
     public void setHistoryIndex(int value) {
-        historyNegativeIndex = history.size() - value - 1;
+        historyNegativeIndex = history.size() - (Math.min(history.size() - 1, Math.max(-1, value)) + 1);
     }
 
-    public boolean save() {
+    public synchronized boolean save() {
         saveHistoryNegativeIndex(uuid, currentWorld);
         if (defaultSelector == RegionSelectorType.CUBOID) {
             defaultSelector = null;
@@ -348,11 +323,32 @@ public class LocalSession implements TextureHolder {
     /**
      * Clear history.
      */
-    public void clearHistory() {
+    public synchronized void clearHistory() {
         history.clear();
         historyNegativeIndex = 0;
         historySize = 0;
         currentWorld = null;
+    }
+
+    /**
+     * Clear a player's undo list without removing the records used for server rollbacks.
+     * The parameterless method is also used to release memory on logout.
+     */
+    public synchronized void clearHistory(Player player) throws IOException {
+        World world = FawePlayer.wrap(player).getWorldForEditing();
+        if (world == null) {
+            throw new IOException("No editing world");
+        }
+        loadSessionHistoryFromDisk(player.getUniqueId(), world);
+        if (Settings.IMP.HISTORY.USE_DISK) {
+            File folder = MainUtil.getFile(Fawe.imp().getDirectory(), Settings.IMP.PATHS.HISTORY
+                    + File.separator + Fawe.imp().getWorldName(currentWorld) + File.separator + uuid);
+            DiskHistoryIndex.clear(folder);
+        }
+        history.clear();
+        historyNegativeIndex = 0;
+        historySize = 0;
+        setDirty();
     }
 
     /**
@@ -362,6 +358,7 @@ public class LocalSession implements TextureHolder {
      * @param editSession the edit session
      */
     public void remember(EditSession editSession) {
+        if (editSession == null) return;
         FawePlayer fp = editSession.getPlayer();
         int limit = fp == null ? Integer.MAX_VALUE : fp.getLimit().MAX_HISTORY;
         remember(editSession, true, limit);
@@ -443,8 +440,9 @@ public class LocalSession implements TextureHolder {
             LocalSession.MAX_HISTORY_SIZE = Integer.MAX_VALUE;
         }
         // It should have already been flushed, but just in case!
+        if (editSession == null) return;
         editSession.flushQueue();
-        if (editSession == null || editSession.getChangeSet() == null || limitMb == 0 || ((historySize >> 20) > limitMb && !append)) {
+        if (editSession.getChangeSet() == null || limitMb == 0 || ((historySize >> 20) > limitMb && !append)) {
             return;
         }
         // Don't store anything if no changes were made
@@ -496,7 +494,7 @@ public class LocalSession implements TextureHolder {
      * @param player      the player
      * @return whether anything was undone
      */
-    public EditSession undo(@Nullable BlockBag newBlockBag, Player player) {
+    public synchronized EditSession undo(@Nullable BlockBag newBlockBag, Player player) {
         checkNotNull(player);
         FawePlayer fp = FawePlayer.wrap(player);
         loadSessionHistoryFromDisk(player.getUniqueId(), fp.getWorldForEditing());
@@ -543,14 +541,12 @@ public class LocalSession implements TextureHolder {
      * @param player      the player
      * @return whether anything was redone
      */
-    public EditSession redo(@Nullable BlockBag newBlockBag, Player player) {
+    public synchronized EditSession redo(@Nullable BlockBag newBlockBag, Player player) {
         checkNotNull(player);
         FawePlayer fp = FawePlayer.wrap(player);
         loadSessionHistoryFromDisk(player.getUniqueId(), fp.getWorldForEditing());
         if (getHistoryNegativeIndex() > 0) {
-            setDirty();
-            historyNegativeIndex--;
-            FaweChangeSet changeSet = getChangeSet(history.get(getHistoryIndex()));
+            FaweChangeSet changeSet = getChangeSet(history.get(getHistoryIndex() + 1));
             EditSession newEditSession = new EditSessionBuilder(changeSet.getWorld())
                     .allowedRegionsEverywhere()
                     .checkMemory(false)
@@ -561,6 +557,8 @@ public class LocalSession implements TextureHolder {
                     .blockBag(getBlockBag(player))
                     .build();
             newEditSession.setBlocks(changeSet, ChangeSetExecutor.Type.REDO);
+            historyNegativeIndex--;
+            setDirty();
             return newEditSession;
         }
         return null;

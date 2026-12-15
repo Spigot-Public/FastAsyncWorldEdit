@@ -462,9 +462,33 @@ public class Settings extends Config {
         public boolean REMOVE_FIRST = false;
     }
 
+    @Override
+    public synchronized boolean load(File file) {
+        if (!file.exists()) return false;
+        reload(file);
+        return true;
+    }
+
     public void reload(File file) {
-        load(file);
-        save(file);
+        reload(file, null);
+    }
+
+    /** Validate both editors before replacing live settings. */
+    public synchronized void reload(File file, Runnable reloadWorldEdit) {
+        reload(file, reloadWorldEdit, null);
+    }
+
+    public synchronized void reload(File file, Runnable reloadWorldEdit, File messagesRoot) {
+        SettingsLoader loader = new SettingsLoader(this, file);
+        Runnable publish = null;
+        if (messagesRoot != null) {
+            String language = loader.language();
+            File folder = language.isEmpty() ? messagesRoot : new File(messagesRoot, language);
+            publish = BBC.prepare(new File(folder, "message.yml"));
+        }
+        if (reloadWorldEdit != null) reloadWorldEdit.run();
+        loader.apply(this);
+        if (publish != null) publish.run();
     }
 
     public FaweLimit getLimit(FawePlayer player) {

@@ -156,7 +156,8 @@ public class CylinderRegion extends AbstractRegion implements FlatRegion {
      */
     public void setRadius(Vector2D radius) {
         this.radius = radius.add(0.5, 0.5).toBlockVector2D();
-        this.radiusInverse = Vector2D.ONE.divide(radius);
+        this.radiusInverse = new Vector2D(radius.getX() == 0 ? 0 : 1 / radius.getX(),
+                radius.getZ() == 0 ? 0 : 1 / radius.getZ());
     }
 
     /**
@@ -200,19 +201,12 @@ public class CylinderRegion extends AbstractRegion implements FlatRegion {
 
     @Override
     public int getMaximumY() {
-        int worldMax = world != null ? world.getMaxY() - 1 : 255;
-        if (maxY > worldMax) {
-            return maxY = worldMax;
-        }
-        return maxY;
+        return Math.min(maxY, world == null ? 255 : world.getMaxY());
     }
 
     @Override
     public int getMinimumY() {
-        if (minY < 0) {
-            return minY = 0;
-        }
-        return minY;
+        return Math.max(0, minY);
     }
 
     @Override
@@ -227,7 +221,7 @@ public class CylinderRegion extends AbstractRegion implements FlatRegion {
 
     @Override
     public int getHeight() {
-        return getMaximumY() - getMinimumY() + 1;
+        return (int) Math.max(0L, (long) getMaximumY() - getMinimumY() + 1);
     }
 
     @Override
@@ -267,8 +261,7 @@ public class CylinderRegion extends AbstractRegion implements FlatRegion {
     @Override
     public void expand(Vector... changes) throws RegionOperationException {
         center = center.add(calculateDiff2D(changes)).toBlockVector2D();
-        radius = radius.add(calculateChanges2D(changes)).toBlockVector2D();
-        this.radiusInverse = Vector2D.ONE.divide(radius);
+        setRadius(getRadius().add(calculateChanges2D(changes)));
         for (Vector change : changes) {
             int changeY = change.getBlockY();
             if (changeY > 0) {
@@ -304,14 +297,8 @@ public class CylinderRegion extends AbstractRegion implements FlatRegion {
                 && contractedMin <= contractedMax)) {
             throw new RegionOperationException("Cannot contract past the minimum cylinder radius or height.");
         }
-        double shrinkX = radius.getX() - newRadius.getX();
-        double shrinkZ = radius.getZ() - newRadius.getZ();
-        double inverseX = radiusInverse.getX();
-        double inverseZ = radiusInverse.getZ();
         center = newCenter.toBlockVector2D();
-        radius = newRadius.toBlockVector2D();
-        radiusInverse = new Vector2D(shrinkX == 0 ? inverseX : 1 / (1 / inverseX - shrinkX),
-                shrinkZ == 0 ? inverseZ : 1 / (1 / inverseZ - shrinkZ));
+        setRadius(newRadius.subtract(0.5, 0.5));
         minY = (int) contractedMin;
         maxY = (int) contractedMax;
     }
@@ -337,10 +324,16 @@ public class CylinderRegion extends AbstractRegion implements FlatRegion {
         int px = position.getBlockX();
         int pz = position.getBlockZ();
 
-        double dx = Math.abs(px - center.getBlockX()) * radiusInverse.getX();
-        double dz = Math.abs(pz - center.getBlockZ()) * radiusInverse.getZ();
+        double dx = (double) px - center.getBlockX();
+        double dz = (double) pz - center.getBlockZ();
+        if ((radiusInverse.getX() == 0 && dx != 0) || (radiusInverse.getZ() == 0 && dz != 0)) {
+            return false;
+        }
+        dx *= radiusInverse.getX();
+        dz *= radiusInverse.getZ();
 
-        return dx * dx + dz * dz <= 1;
+        // Roundoff from the cached reciprocals must not remove a boundary block.
+        return dx * dx + dz * dz <= 1.0 + 4 * Math.ulp(1.0);
     }
 
 
@@ -369,7 +362,7 @@ public class CylinderRegion extends AbstractRegion implements FlatRegion {
 
     @Override
     public Iterator<BlockVector> iterator() {
-        return new FlatRegion3DIterator(this);
+        return getHeight() == 0 ? java.util.Collections.emptyIterator() : new FlatRegion3DIterator(this);
     }
 
     @Override
@@ -377,7 +370,7 @@ public class CylinderRegion extends AbstractRegion implements FlatRegion {
         return new Iterable<Vector2D>() {
             @Override
             public Iterator<Vector2D> iterator() {
-                return new FlatRegionIterator(CylinderRegion.this);
+                return getHeight() == 0 ? java.util.Collections.emptyIterator() : new FlatRegionIterator(CylinderRegion.this);
             }
         };
     }

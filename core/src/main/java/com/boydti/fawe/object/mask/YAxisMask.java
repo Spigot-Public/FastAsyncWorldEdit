@@ -6,23 +6,26 @@ import com.sk89q.worldedit.function.mask.Mask2D;
 import javax.annotation.Nullable;
 
 /**
- * Restricts the
+ * Restricts matches to the first block's Y coordinate until reset.
  */
 public class YAxisMask extends AbstractMask implements ResettableMask {
 
-    private transient int layer = -1;
+    private transient int layer;
+    private transient boolean initialized;
 
     @Override
     public boolean test(Vector vector) {
-        if (layer == -1) {
-            layer = vector.getBlockY();
+        int coordinate = vector.getBlockY();
+        if (!initialized) {
+            layer = coordinate;
+            initialized = true;
         }
-        return vector.getBlockY() == layer;
+        return coordinate == layer;
     }
 
     @Override
     public void reset() {
-        this.layer = -1;
+        initialized = false;
     }
 
     @Nullable

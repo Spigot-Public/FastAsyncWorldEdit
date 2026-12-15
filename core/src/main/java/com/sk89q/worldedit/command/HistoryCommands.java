@@ -232,32 +232,8 @@ public class HistoryCommands extends MethodCommands {
     @CommandPermissions("worldedit.history.undo")
     public void undo(Player player, LocalSession session, CommandContext context) throws WorldEditException {
         int times = Math.max(1, context.getInteger(0, 1));
-        FawePlayer.wrap(player).checkConfirmation(() -> {
-            EditSession undone = null;
-            int i = 0;
-            for (; i < times; ++i) {
-                if (context.argsLength() < 2) {
-                    undone = session.undo(session.getBlockBag(player), player);
-                } else {
-                    player.checkPermission("worldedit.history.undo.other");
-                    LocalSession sess = worldEdit.getSessionManager().findByName(context.getString(1));
-                    if (sess == null) {
-                        BBC.COMMAND_HISTORY_OTHER_ERROR.send(player, context.getString(1));
-                        break;
-                    }
-                    undone = sess.undo(session.getBlockBag(player), player);
-                    if (undone == null) break;
-                }
-            }
-            if (undone == null) i--;
-            if (i > 0) {
-                BBC.COMMAND_UNDO_SUCCESS.send(player, i == 1 ? "" : " x" + i);
-                worldEdit.flushBlockBag(player, undone);
-            }
-            if (undone == null) {
-                BBC.COMMAND_UNDO_ERROR.send(player);
-            }
-        }, getArguments(context), times, 50, context);
+        FawePlayer.wrap(player).checkConfirmation(
+                () -> applyHistory(player, session, context, times, false), getArguments(context), times, 50, context);
     }
 
     @Command(
@@ -270,31 +246,35 @@ public class HistoryCommands extends MethodCommands {
     @CommandPermissions("worldedit.history.redo")
     public void redo(Player player, LocalSession session, CommandContext args) throws WorldEditException {
 
-        int times = Math.max(1, args.getInteger(0, 1));
+        applyHistory(player, session, args, Math.max(1, args.getInteger(0, 1)), true);
+    }
 
-        EditSession redone = null;
-        int i = 0;
-        for (; i < times; ++i) {
-            if (args.argsLength() < 2) {
-                redone = session.redo(session.getBlockBag(player), player);
-            } else {
-                player.checkPermission("worldedit.history.redo.other");
-                LocalSession sess = worldEdit.getSession(args.getString(1));
-                if (sess == null) {
-                    BBC.COMMAND_HISTORY_OTHER_ERROR.send(player, args.getString(1));
-                    break;
-                }
-                redone = sess.redo(session.getBlockBag(player), player);
-                if (redone == null) break;
+    private void applyHistory(Player player, LocalSession session, CommandContext args, int times, boolean redo) throws WorldEditException {
+        LocalSession target = session;
+        if (args.argsLength() > 1) {
+            player.checkPermission(redo ? "worldedit.history.redo.other" : "worldedit.history.undo.other");
+            target = worldEdit.getSessionManager().findByName(args.getString(1));
+            if (target == null) {
+                BBC.COMMAND_HISTORY_OTHER_ERROR.send(player, args.getString(1));
+                return;
             }
         }
-        if (redone == null) i--;
-        if (i > 0) {
-            BBC.COMMAND_REDO_SUCCESS.send(player, i == 1 ? "" : " x" + i);
-            worldEdit.flushBlockBag(player, redone);
+        int completed = 0;
+        while (completed < times) {
+            EditSession applied = redo ? target.redo(session.getBlockBag(player), player)
+                    : target.undo(session.getBlockBag(player), player);
+            if (applied == null) {
+                break;
+            }
+            worldEdit.flushBlockBag(player, applied);
+            completed++;
         }
-        if (redone == null) {
-            BBC.COMMAND_REDO_ERROR.send(player);
+        if (completed > 0) {
+            (redo ? BBC.COMMAND_REDO_SUCCESS : BBC.COMMAND_UNDO_SUCCESS)
+                    .send(player, completed == 1 ? "" : " x" + completed);
+        }
+        if (completed < times) {
+            (redo ? BBC.COMMAND_REDO_ERROR : BBC.COMMAND_UNDO_ERROR).send(player);
         }
     }
 
@@ -307,7 +287,11 @@ public class HistoryCommands extends MethodCommands {
     )
     @CommandPermissions("worldedit.history.clear")
     public void clearHistory(Player player, LocalSession session) throws WorldEditException {
-        session.clearHistory();
+        try {
+            session.clearHistory(player);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException("Could not clear the saved edit history", e);
+        }
         BBC.COMMAND_HISTORY_CLEAR.send(player);
     }
 

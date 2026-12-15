@@ -340,30 +340,29 @@ public class CuboidRegion extends AbstractRegion implements FlatRegion {
         final int minX = min.getBlockX() >> ChunkStore.CHUNK_SHIFTS;
         final int maxZ = max.getBlockZ() >> ChunkStore.CHUNK_SHIFTS;
         final int minZ = min.getBlockZ() >> ChunkStore.CHUNK_SHIFTS;
-        final int size = (maxX - minX + 1) * (maxZ - minZ + 1);
+        final int size = (int) Math.min(Integer.MAX_VALUE, (maxX - minX + 1L) * (maxZ - minZ + 1L));
 
         return new AbstractSet<Vector2D>() {
             @Override
             public Iterator<Vector2D> iterator() {
                 return new Iterator<Vector2D>() {
-                    private MutableBlockVector2D pos = new MutableBlockVector2D().setComponents(maxX + 1, maxZ);
+                    private int x = maxX;
+                    private int z = maxZ;
 
                     @Override
                     public boolean hasNext() {
-                        return pos != null;
+                        return z >= minZ;
                     }
 
                     @Override
                     public Vector2D next() {
-                        Vector2D result = pos;
-                        // calc next
-                        pos.setComponents(pos.getX() - 1, pos.getZ());
-                        if (pos.getX() <= minX) {
-                            if (pos.getZ() == minZ) {
-                                pos = null;
-                            } else if (pos.getX() < minX) {
-                                pos.setComponents(maxX, pos.getZ() - 1);
-                            }
+                        if (!hasNext()) throw new NoSuchElementException();
+                        Vector2D result = new Vector2D(x, z);
+                        if (x == minX) {
+                            x = maxX;
+                            z--;
+                        } else {
+                            x--;
                         }
                         return result;
                     }
@@ -384,7 +383,9 @@ public class CuboidRegion extends AbstractRegion implements FlatRegion {
             public boolean contains(Object o) {
                 if (o instanceof Vector2D) {
                     Vector2D cv = (Vector2D) o;
-                    return cv.getX() >= minX && cv.getX() <= maxX && cv.getZ() >= minZ && cv.getZ() <= maxZ;
+                    double x = cv.getX(), z = cv.getZ();
+                    return x >= minX && x <= maxX && z >= minZ && z <= maxZ
+                            && x == (int) x && z == (int) z;
                 } else {
                     return false;
                 }

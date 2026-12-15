@@ -52,6 +52,14 @@ public class WorldEditCommands {
         this.we = we;
     }
 
+    private String worldEditVersion() {
+        String installed = we.getServer().getVersion();
+        if (installed == null || installed.trim().isEmpty() || "unknown".equalsIgnoreCase(installed)) {
+            return WorldEdit.getVersion();
+        }
+        return installed;
+    }
+
     @Command(
             aliases = {"version", "ver"},
             usage = "",
@@ -61,7 +69,7 @@ public class WorldEditCommands {
     )
     public void version(Actor actor) throws WorldEditException {
         FaweVersion fVer = Fawe.get().getVersion();
-        String fVerStr = fVer == null ? "unknown" : fVer.major + "." + fVer.minor + "." + fVer.patch;
+        String fVerStr = Fawe.get().getDisplayVersion();
         actor.print(BBC.getPrefix() + "FAWE " + fVerStr + " by Empire92");
         if (fVer != null) {
             actor.printDebug("------------------------------------");
@@ -74,7 +82,7 @@ public class WorldEditCommands {
             actor.printDebug(" - UPDATES: MANUAL");
             actor.printDebug("------------------------------------");
         }
-        actor.print(BBC.getPrefix() + "WorldEdit " + WorldEdit.getVersion() + " by sk89q");
+        actor.print(BBC.getPrefix() + "WorldEdit " + worldEditVersion() + " by sk89q");
         PlatformManager pm = we.getPlatformManager();
         actor.printDebug("------------------------------------");
         actor.printDebug("Platforms:");
@@ -100,14 +108,13 @@ public class WorldEditCommands {
     @CommandPermissions("worldedit.reload")
     public void reload(Actor actor) throws WorldEditException {
         try {
-            we.getServer().reload();
+            Fawe.get().setupConfigs(() -> we.getServer().reload());
         } catch (IllegalStateException e) {
-            actor.printError("Could not reload WorldEdit configuration: " + e.getMessage());
+            actor.printError("Could not reload configuration: " + e.getMessage());
             return;
         }
         we.getEventBus().post(new ConfigurationLoadEvent(we.getPlatformManager().queryCapability(Capability.CONFIGURATION).getConfiguration()));
-        Fawe.get().setupConfigs();
-        actor.print(BBC.getPrefix() + "Reloaded WorldEdit " + we.getVersion() + " and FAWE (" + Fawe.get().getVersion() + ")");
+        actor.print(BBC.getPrefix() + "Reloaded WorldEdit " + worldEditVersion() + " and FAWE " + Fawe.get().getDisplayVersion());
     }
 
     @Command(

@@ -19,6 +19,7 @@
 
 package com.sk89q.worldedit.regions.selector;
 
+import com.boydti.fawe.object.regions.selector.SelectorBounds;
 import com.boydti.fawe.config.BBC;
 import com.sk89q.worldedit.BlockVector;
 import com.sk89q.worldedit.IncompleteRegionException;
@@ -75,6 +76,7 @@ public class EllipsoidRegionSelector extends com.sk89q.worldedit.regions.Ellipso
             final EllipsoidRegionSelector ellipsoidRegionSelector = (EllipsoidRegionSelector) oldSelector;
 
             region = new EllipsoidRegion(ellipsoidRegionSelector.getIncompleteRegion());
+            started = ellipsoidRegionSelector.started;
         } else {
             Region oldRegion;
             try {
@@ -89,6 +91,7 @@ public class EllipsoidRegionSelector extends com.sk89q.worldedit.regions.Ellipso
             Vector center = pos1.add(pos2).divide(2).floor();
             region.setCenter(center);
             region.setRadius(pos2.subtract(center));
+            started = true;
         }
     }
 
@@ -104,6 +107,7 @@ public class EllipsoidRegionSelector extends com.sk89q.worldedit.regions.Ellipso
 
         region.setCenter(center);
         region.setRadius(radius);
+        started = true;
     }
 
     @Nullable
@@ -119,7 +123,8 @@ public class EllipsoidRegionSelector extends com.sk89q.worldedit.regions.Ellipso
 
     @Override
     public boolean selectPrimary(Vector position, SelectorLimits limits) {
-        if (position.equals(region.getCenter()) && region.getRadius().lengthSq() == 0) {
+        position = SelectorBounds.clamp(getWorld(), position);
+        if (started && position.equals(region.getCenter()) && region.getRadius().lengthSq() == 0) {
             return false;
         }
 
@@ -132,6 +137,7 @@ public class EllipsoidRegionSelector extends com.sk89q.worldedit.regions.Ellipso
 
     @Override
     public boolean selectSecondary(Vector position, SelectorLimits limits) {
+        position = SelectorBounds.clamp(getWorld(), position);
         if (!started) {
             return false;
         }
@@ -186,6 +192,7 @@ public class EllipsoidRegionSelector extends com.sk89q.worldedit.regions.Ellipso
 
     @Override
     public void clear() {
+        started = false;
         region.setCenter(new Vector());
         region.setRadius(new Vector());
     }
@@ -200,7 +207,7 @@ public class EllipsoidRegionSelector extends com.sk89q.worldedit.regions.Ellipso
         final List<String> lines = new ArrayList<String>();
 
         final Vector center = region.getCenter();
-        if (center.lengthSq() > 0) {
+        if (started) {
             lines.add("Center: " + center);
         }
 
@@ -246,6 +253,9 @@ public class EllipsoidRegionSelector extends com.sk89q.worldedit.regions.Ellipso
 
     @Override
     public BlockVector getPrimaryPosition() throws IncompleteRegionException {
+        if (!started) {
+            throw new IncompleteRegionException();
+        }
         return region.getCenter().toBlockVector();
     }
 

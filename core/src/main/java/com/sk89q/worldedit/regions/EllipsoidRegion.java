@@ -41,11 +41,10 @@ public class EllipsoidRegion extends AbstractRegion {
     private MutableBlockVector center;
 
     /**
-     * Stores the radii plus 0.5 on each axis.
+     * Preserve the original radii, including zero-width axes and fractional values.
      */
-    private MutableBlockVector radius;
-    private MutableBlockVector radiusSqr;
-    private int radiusLengthSqr;
+    private Vector radius;
+    private double radiusLengthSqr;
     private boolean sphere;
 
     /**
@@ -82,33 +81,42 @@ public class EllipsoidRegion extends AbstractRegion {
 
     @Override
     public Vector getMinimumPoint() {
-        return center.subtract(getRadius()).clampY(0, 255);
+        return center.subtract(radius.floor()).clampY(0, world == null ? 255 : world.getMaxY());
     }
 
     @Override
     public Vector getMaximumPoint() {
-        return center.add(getRadius()).clampY(0, 255);
+        return center.add(radius.floor()).clampY(0, world == null ? 255 : world.getMaxY());
     }
 
     @Override
     public int getArea() {
-        if (radius == null) return 0;
-        return (int) Math.floor((4.0 / 3.0) * Math.PI * radius.getX() * radius.getY() * radius.getZ());
+        if (radius == null || getHeight() == 0) return 0;
+        double x = radius.getX(), y = radius.getY(), z = radius.getZ();
+        if (x == 0 || y == 0 || z == 0) {
+            // A flat selection still spans a plane, a line or a single block.
+            double plane = x * y + y * z + x * z;
+            return plane > 0 ? Math.max(1, (int) (Math.PI * plane)) : (int) (2 * (x + y + z) + 1);
+        }
+        return Math.max(1, (int) ((4.0 / 3.0) * Math.PI * x * y * z));
     }
 
     @Override
     public int getWidth() {
-        return (int) (2 * radius.getX());
+        return (int) (2 * Math.floor(radius.getX()) + 1);
     }
 
     @Override
     public int getHeight() {
-        return Math.max((int) (2 * radius.getY()), 256);
+        double vertical = Math.floor(radius.getY());
+        double min = Math.max(0, center.getY() - vertical);
+        double max = Math.min(world == null ? 255 : world.getMaxY(), center.getY() + vertical);
+        return (int) Math.max(0, max - min + 1);
     }
 
     @Override
     public int getLength() {
-        return (int) (2 * radius.getZ());
+        return (int) (2 * Math.floor(radius.getZ()) + 1);
     }
 
     private Vector calculateDiff(Vector... changes) throws RegionOperationException {
@@ -182,8 +190,7 @@ public class EllipsoidRegion extends AbstractRegion {
      * @return radii
      */
     public Vector getRadius() {
-        if (radius == null) return null;
-        return radius.subtract(0.5, 0.5, 0.5);
+        return radius;
     }
 
     /**
@@ -192,14 +199,9 @@ public class EllipsoidRegion extends AbstractRegion {
      * @param radius the radius
      */
     public void setRadius(Vector radius) {
-        this.radius = new MutableBlockVector(radius.add(0.5, 0.5, 0.5));
-        radiusSqr = new MutableBlockVector(radius.multiply(radius));
-        radiusLengthSqr = radiusSqr.getBlockX();
-        if (radius.getBlockY() == radius.getBlockX() && radius.getBlockX() == radius.getBlockZ()) {
-            this.sphere = true;
-        } else {
-            this.sphere = false;
-        }
+        this.radius = new Vector(radius);
+        radiusLengthSqr = radius.getX() * radius.getX();
+        sphere = radius.getY() == radius.getX() && radius.getZ() == radius.getX();
     }
 
     @Override
@@ -208,7 +210,8 @@ public class EllipsoidRegion extends AbstractRegion {
 
         final Vector min = getMinimumPoint();
         final Vector max = getMaximumPoint();
-        final int centerY = getCenter().getBlockY();
+        if (getHeight() == 0) return chunks;
+        final int centerY = Math.max(min.getBlockY(), Math.min(max.getBlockY(), getCenter().getBlockY()));
 
         for (int x = min.getBlockX(); x <= max.getBlockX(); ++x) {
             for (int z = min.getBlockZ(); z <= max.getBlockZ(); ++z) {
@@ -228,28 +231,26 @@ public class EllipsoidRegion extends AbstractRegion {
 
     @Override
     public boolean contains(Vector position) {
-        int cx = position.getBlockX() - center.getBlockX();
-        int cx2 = cx * cx;
-        if (cx2 > radiusSqr.getBlockX()) {
+        // A standalone geometric shape has no world boundary. In a world, match the
+        // clipped bounding box used for iteration, including spheres near the ceiling.
+        int blockY = position.getBlockY();
+        if (world != null && (blockY < 0 || blockY > world.getMaxY())) {
             return false;
         }
-        int cz = position.getBlockZ() - center.getBlockZ();
-        int cz2 = cz * cz;
-        if (cz2 > radiusSqr.getBlockZ()) {
-            return false;
-        }
-        int cy = position.getBlockY() - center.getBlockY();
-        int cy2 = cy * cy;
-        if (radiusSqr.getBlockY() < 255 && cy2 > radiusSqr.getBlockY()) {
-            return false;
-        }
+        double x = (double) position.getBlockX() - center.getBlockX();
+        double y = (double) blockY - center.getBlockY();
+        double z = (double) position.getBlockZ() - center.getBlockZ();
         if (sphere) {
-            return cx2 + cy2 + cz2 <= radiusLengthSqr;
+            return x * x + y * y + z * z <= radiusLengthSqr;
         }
-        double cxd = (double) cx / radius.getBlockX();
-        double cyd = (double) cy / radius.getBlockY();
-        double czd = (double) cz / radius.getBlockZ();
-        return cxd * cxd + cyd * cyd + czd * czd <= 1;
+        // A zero axis represents a single plane through the center.
+        if (Math.abs(x) > radius.getX() || Math.abs(y) > radius.getY() || Math.abs(z) > radius.getZ()) {
+            return false;
+        }
+        if (x != 0) x /= radius.getX();
+        if (y != 0) y /= radius.getY();
+        if (z != 0) z /= radius.getZ();
+        return x * x + y * y + z * z <= 1.0 + 4 * Math.ulp(1.0);
     }
 
     /**

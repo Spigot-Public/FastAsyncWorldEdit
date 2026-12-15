@@ -144,6 +144,17 @@ public class Fawe {
      */
     private final FaweTimer timer;
     private FaweVersion version;
+    private static String displayVersion;
+
+    /** The plugin descriptor release is independent of the upstream build metadata. */
+    public static void setDisplayVersion(String installedVersion) {
+        displayVersion = installedVersion;
+    }
+
+    public String getDisplayVersion() {
+        if (displayVersion != null && !displayVersion.trim().isEmpty()) return displayVersion;
+        return version == null ? "unknown" : version.major + "." + version.minor + "." + version.patch;
+    }
     private VisualQueue visualQueue;
     private TextureUtil textures;
     private DefaultTransformParser transformParser;
@@ -405,6 +416,10 @@ public class Fawe {
     }
 
     public void setupConfigs() {
+        setupConfigs(null);
+    }
+
+    public void setupConfigs(Runnable reloadWorldEdit) {
         MainUtil.copyFile(MainUtil.getJarFile(), "de/message.yml", null);
         MainUtil.copyFile(MainUtil.getJarFile(), "ru/message.yml", null);
         MainUtil.copyFile(MainUtil.getJarFile(), "ru/commands.yml", null);
@@ -428,10 +443,13 @@ public class Fawe {
             Settings.IMP.BUILD = "https://ci.athion.net/job/FastAsyncWorldEdit/" + version.build;
             Settings.IMP.COMMIT = "https://github.com/boy0001/FastAsyncWorldedit/commit/" + Integer.toHexString(version.hash);
         } catch (Throwable ignore) {}
-        Settings.IMP.reload(file);
-        // Setting up message.yml
-        String lang = Objects.toString(Settings.IMP.LANGUAGE);
-        BBC.load(new File(this.IMP.getDirectory(), (lang.isEmpty() ? "" : lang + File.separator) + "message.yml"));
+        try {
+            Settings.IMP.reload(file, reloadWorldEdit, this.IMP.getDirectory());
+        } catch (IllegalStateException failure) {
+            if (reloadWorldEdit != null) throw failure;
+            // A startup configuration error must not trigger the platform's fatal shutdown handler.
+            debug("&c" + failure.getMessage() + ". Using the current settings. Fix the file and run /we reload.");
+        }
     }
 
 

@@ -19,6 +19,7 @@
 
 package com.sk89q.worldedit.regions.selector;
 
+import com.boydti.fawe.object.regions.selector.SelectorBounds;
 import com.boydti.fawe.config.BBC;
 import com.boydti.fawe.config.Commands;
 import com.boydti.fawe.util.chat.Message;
@@ -107,10 +108,10 @@ public class CuboidRegionSelector extends com.sk89q.worldedit.regions.CuboidRegi
         this(world);
         checkNotNull(position1);
         checkNotNull(position2);
-        this.position1 = position1.toBlockVector();
-        this.position2 = position2.toBlockVector();
-        region.setPos1(position1);
-        region.setPos2(position2);
+        this.position1 = SelectorBounds.clamp(world, position1).toBlockVector();
+        this.position2 = SelectorBounds.clamp(world, position2).toBlockVector();
+        region.setPos1(this.position1);
+        region.setPos2(this.position2);
     }
 
     @Nullable
@@ -126,7 +127,7 @@ public class CuboidRegionSelector extends com.sk89q.worldedit.regions.CuboidRegi
 
     @Override
     public boolean selectPrimary(Vector position, SelectorLimits limits) {
-        checkNotNull(position);
+        position = SelectorBounds.clamp(getWorld(), position);
 
         if (position1 != null && (position.compareTo(position1) == 0)) {
             return false;
@@ -139,7 +140,7 @@ public class CuboidRegionSelector extends com.sk89q.worldedit.regions.CuboidRegi
 
     @Override
     public boolean selectSecondary(Vector position, SelectorLimits limits) {
-        checkNotNull(position);
+        position = SelectorBounds.clamp(getWorld(), position);
 
         if (position2 != null && (position.compareTo(position2)) == 0) {
             return false;

@@ -19,6 +19,7 @@
 
 package com.sk89q.worldedit.regions.selector;
 
+import com.boydti.fawe.object.regions.selector.SelectorBounds;
 import com.boydti.fawe.config.BBC;
 import com.sk89q.worldedit.BlockVector;
 import com.sk89q.worldedit.IncompleteRegionException;
@@ -50,6 +51,7 @@ public class CylinderRegionSelector extends com.sk89q.worldedit.regions.Cylinder
 
     protected static transient final NumberFormat NUMBER_FORMAT;
     protected transient CylinderRegion region;
+    private transient boolean started;
 
     static {
         NUMBER_FORMAT = (NumberFormat) NumberFormat.getInstance().clone();
@@ -66,6 +68,7 @@ public class CylinderRegionSelector extends com.sk89q.worldedit.regions.Cylinder
     public CylinderRegionSelector(CylinderRegion region) {
         checkNotNull(region);
         this.region = region;
+        started = true;
     }
 
     /**
@@ -89,6 +92,7 @@ public class CylinderRegionSelector extends com.sk89q.worldedit.regions.Cylinder
             final CylinderRegionSelector cylSelector = (CylinderRegionSelector) oldSelector;
 
             region = new CylinderRegion(cylSelector.region);
+            started = cylSelector.started;
         } else {
             final Region oldRegion;
             try {
@@ -106,6 +110,7 @@ public class CylinderRegionSelector extends com.sk89q.worldedit.regions.Cylinder
 
             region.setMaximumY(Math.max(pos1.getBlockY(), pos2.getBlockY()));
             region.setMinimumY(Math.min(pos1.getBlockY(), pos2.getBlockY()));
+            started = true;
         }
     }
 
@@ -126,6 +131,7 @@ public class CylinderRegionSelector extends com.sk89q.worldedit.regions.Cylinder
 
         region.setMinimumY(Math.min(minY, maxY));
         region.setMaximumY(Math.max(minY, maxY));
+        started = true;
     }
 
     @Nullable
@@ -141,22 +147,25 @@ public class CylinderRegionSelector extends com.sk89q.worldedit.regions.Cylinder
 
     @Override
     public boolean selectPrimary(Vector position, SelectorLimits limits) {
-        if (!region.getCenter().equals(Vector.ZERO) && position.compareTo(region.getCenter()) == 0) {
+        position = SelectorBounds.clamp(getWorld(), position);
+        if (started && position.compareTo(region.getCenter()) == 0) {
             return false;
         }
 
         region = new CylinderRegion(region.getWorld());
         region.setCenter(position.toVector2D());
         region.setY(position.getBlockY());
+        started = true;
 
         return true;
     }
 
     @Override
     public boolean selectSecondary(Vector position, SelectorLimits limits) {
+        position = SelectorBounds.clamp(getWorld(), position);
         Vector center = region.getCenter();
-        if ((center.compareTo(Vector.ZERO)) == 0) {
-            return true;
+        if (!started) {
+            return false;
         }
 
         final Vector2D diff = position.subtract(center).toVector2D();
@@ -179,7 +188,7 @@ public class CylinderRegionSelector extends com.sk89q.worldedit.regions.Cylinder
     public void explainSecondarySelection(Actor player, LocalSession session, Vector pos) {
         Vector center = region.getCenter();
 
-        if (!center.equals(Vector.ZERO)) {
+        if (started) {
             BBC.SELECTOR_RADIUS.send(player, NUMBER_FORMAT.format(region.getRadius().getX()) + "/" + NUMBER_FORMAT.format(region.getRadius().getZ()), region.getArea());
         } else {
             BBC.SELECTION_WAND.send(player);
@@ -196,7 +205,7 @@ public class CylinderRegionSelector extends com.sk89q.worldedit.regions.Cylinder
 
     @Override
     public BlockVector getPrimaryPosition() throws IncompleteRegionException {
-        if (!isDefined()) {
+        if (!started) {
             throw new IncompleteRegionException();
         }
 
@@ -228,6 +237,7 @@ public class CylinderRegionSelector extends com.sk89q.worldedit.regions.Cylinder
 
     @Override
     public void clear() {
+        started = false;
         region = new CylinderRegion(region.getWorld());
     }
 
@@ -240,7 +250,7 @@ public class CylinderRegionSelector extends com.sk89q.worldedit.regions.Cylinder
     public List<String> getInformationLines() {
         final List<String> lines = new ArrayList<String>();
 
-        if (!region.getCenter().equals(Vector.ZERO)) {
+        if (started) {
             lines.add("Center: " + region.getCenter());
         }
         if (!region.getRadius().equals(Vector2D.ZERO)) {

@@ -19,6 +19,7 @@
 
 package com.sk89q.worldedit.regions.selector;
 
+import com.boydti.fawe.object.regions.selector.SelectorBounds;
 import com.boydti.fawe.config.BBC;
 import com.sk89q.worldedit.LocalSession;
 import com.sk89q.worldedit.Vector;
@@ -74,6 +75,7 @@ public class SphereRegionSelector extends EllipsoidRegionSelector {
 
     @Override
     public boolean selectSecondary(Vector position, SelectorLimits limits) {
+        position = SelectorBounds.clamp(getWorld(), position);
         if (!started) {
             return false;
         }

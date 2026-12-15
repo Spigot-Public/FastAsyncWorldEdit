@@ -6,23 +6,26 @@ import com.sk89q.worldedit.function.mask.Mask2D;
 import javax.annotation.Nullable;
 
 /**
- * Restricts the
+ * Restricts matches to the first block's Z coordinate until reset.
  */
 public class ZAxisMask extends AbstractMask implements ResettableMask {
 
-    private transient int layer = -1;
+    private transient int layer;
+    private transient boolean initialized;
 
     @Override
     public boolean test(Vector vector) {
-        if (layer == -1) {
-            layer = vector.getBlockZ();
+        int coordinate = vector.getBlockZ();
+        if (!initialized) {
+            layer = coordinate;
+            initialized = true;
         }
-        return vector.getBlockZ() == layer;
+        return coordinate == layer;
     }
 
     @Override
     public void reset() {
-        this.layer = -1;
+        initialized = false;
     }
 
     @Nullable

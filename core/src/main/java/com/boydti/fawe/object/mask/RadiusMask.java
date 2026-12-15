@@ -8,12 +8,27 @@ import javax.annotation.Nullable;
 
 public class RadiusMask extends AbstractMask implements ResettableMask {
 
+    private static final long serialVersionUID = -3206588427447155882L;
     private transient Vector pos;
+
+    // Retain the original fields so existing serialized brushes still load.
     private final int minSqr, maxSqr;
+    private final long minimumSquared, maximumSquared, maximumRadius;
 
     public RadiusMask(int min, int max) {
-        this.minSqr = min * min;
-        this.maxSqr = max * max;
+        minimumSquared = (long) min * min;
+        maximumSquared = (long) max * max;
+        maximumRadius = Math.abs((long) max);
+        minSqr = (int) minimumSquared;
+        maxSqr = (int) maximumSquared;
+    }
+
+    private Object readResolve() {
+        if (minimumSquared == 0 && maximumSquared == 0 && (minSqr != 0 || maxSqr != 0)) {
+            return new RadiusMask((int) Math.sqrt(Integer.toUnsignedLong(minSqr)),
+                    (int) Math.sqrt(Integer.toUnsignedLong(maxSqr)));
+        }
+        return this;
     }
 
     @Override
@@ -26,22 +41,22 @@ public class RadiusMask extends AbstractMask implements ResettableMask {
         if (pos == null) {
             pos = new MutableBlockVector(to);
         }
-        int dx = pos.getBlockX() - to.getBlockX();
-        int d = dx * dx;
-        if (d > maxSqr) {
+        // Reject each outlying component before squaring. Subtract from the
+        // remaining budget so adding the squares can never overflow a long.
+        long dx = (long) pos.getBlockX() - to.getBlockX();
+        if (Math.abs(dx) > maximumRadius) {
             return false;
         }
-        int dz = pos.getBlockZ() - to.getBlockZ();
-        d += dz * dz;
-        if (d > maxSqr) {
+        long remaining = maximumSquared - dx * dx;
+        long dz = (long) pos.getBlockZ() - to.getBlockZ();
+        if (Math.abs(dz) > maximumRadius || (remaining -= dz * dz) < 0) {
             return false;
         }
-        int dy = pos.getBlockY() - to.getBlockY();
-        d += dy * dy;
-        if (d < minSqr || d > maxSqr) {
+        long dy = (long) pos.getBlockY() - to.getBlockY();
+        if (Math.abs(dy) > maximumRadius || (remaining -= dy * dy) < 0) {
             return false;
         }
-        return true;
+        return maximumSquared - remaining >= minimumSquared;
     }
 
     @Nullable

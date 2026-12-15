@@ -81,7 +81,7 @@ public class PolyhedralRegionSelector implements RegionSelector, CUIRegion {
 
     @Override
     public boolean selectPrimary(Vector position, SelectorLimits limits) {
-        checkNotNull(position);
+        position = SelectorBounds.clamp(getWorld(), position);
         clear();
         pos1 = position.toBlockVector();
         return region.addVertex(position);
@@ -89,19 +89,28 @@ public class PolyhedralRegionSelector implements RegionSelector, CUIRegion {
 
     @Override
     public boolean selectSecondary(Vector position, SelectorLimits limits) {
-        checkNotNull(position);
+        position = SelectorBounds.clamp(getWorld(), position);
 
         Optional<Integer> vertexLimit = limits.getPolyhedronVertexLimit();
 
-        if (vertexLimit.isPresent() && region.getVertices().size() > vertexLimit.get()) {
+        if (vertexLimit.isPresent() && region.getVertices().size() >= vertexLimit.get()) {
             return false;
         }
 
-        return region.addVertex(position);
+        if (!region.addVertex(position)) {
+            return false;
+        }
+        if (pos1 == null) {
+            pos1 = position.toBlockVector();
+        }
+        return true;
     }
 
     @Override
     public BlockVector getPrimaryPosition() throws IncompleteRegionException {
+        if (pos1 == null) {
+            throw new IncompleteRegionException();
+        }
         return pos1;
     }
 
@@ -131,11 +140,13 @@ public class PolyhedralRegionSelector implements RegionSelector, CUIRegion {
 
     @Override
     public void learnChanges() {
-        pos1 = region.getVertices().iterator().next().toBlockVector();
+        Collection<Vector> vertices = region.getVertices();
+        pos1 = vertices.isEmpty() ? null : vertices.iterator().next().toBlockVector();
     }
 
     @Override
     public void clear() {
+        pos1 = null;
         region.clear();
     }
 

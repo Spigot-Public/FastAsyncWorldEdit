@@ -94,6 +94,10 @@ fi
 
 cp "$source_directory/bukkit/src/main/resources/plugin.yml" "$build_directory/classes/plugin.yml"
 cp "$source_directory/core/src/main/resources/fawe.properties" "$build_directory/classes/fawe.properties"
+for language in cn tr; do
+    mkdir -p "$build_directory/classes/$language"
+    cp "$source_directory/core/src/main/resources/$language/message.yml" "$build_directory/classes/$language/"
+done
 mkdir -p "$build_directory/classes/META-INF/fawe"
 cp "$worldedit" "$build_directory/classes/META-INF/fawe/WorldEdit-1.0.0.jar"
 "$java8/bin/jar" uf "$candidate" -C "$build_directory/classes" .

@@ -126,6 +126,7 @@ public class BukkitMain extends JavaPlugin {
             return;
         }
 
+        Fawe.setDisplayVersion(getDescription().getVersion());
         new FaweBukkit(this);
         initialized = true;
         if (discoveredCompanion == null && bundledWorldEdit != null) {

@@ -8,14 +8,12 @@ import com.sk89q.worldedit.function.mask.SolidBlockMask;
 import javax.annotation.Nullable;
 
 /**
- * Restricts the
+ * Restrict solid blocks to the plane inferred from the first block and its neighbors.
  */
 public class SolidPlaneMask extends SolidBlockMask implements ResettableMask {
 
-    private transient int mode = -1;
-    private transient MutableBlockVector mutable = new MutableBlockVector();
-
-    private int originX = Integer.MAX_VALUE, originY = Integer.MAX_VALUE, originZ = Integer.MAX_VALUE;
+    private static final long serialVersionUID = -6535403702836370387L;
+    private transient PlaneMask plane;
 
     public SolidPlaneMask(Extent extent) {
         super(extent);
@@ -23,68 +21,35 @@ public class SolidPlaneMask extends SolidBlockMask implements ResettableMask {
 
     @Override
     public boolean test(Vector vector) {
-        switch (mode) {
-            case -1:
-                if (!super.test(vector)) {
-                    return false;
-                }
-                originX = vector.getBlockX();
-                originY = vector.getBlockY();
-                originZ = vector.getBlockZ();
-                mode = 0;
-                Extent extent = getExtent();
-                if (extent.getBlock(mutable.setComponents(originX - 1, originY, originZ)).getId() != 0 && extent.getBlock(mutable.setComponents(originX + 1, originY, originZ)).getId() != 0) {
-                    mode &= 1;
-                }
-                if (extent.getBlock(mutable.setComponents(originX, originY, originZ - 1)).getId() != 0 && extent.getBlock(mutable.setComponents(originX, originY, originZ + 1)).getId() != 0) {
-                    mode &= 4;
-                }
-                if (extent.getBlock(mutable.setComponents(originX, originY - 1, originZ + 1)).getId() != 0 && extent.getBlock(mutable.setComponents(originX, originY + 1, originZ + 1)).getId() != 0) {
-                    mode &= 2;
-                }
-                if (Integer.bitCount(mode) >= 3) {
-                    return false;
-                }
-            case 0:
-            case 1:
-            case 2:
-            case 4:
-                if (!super.test(vector)) {
-                    return false;
-                }
-                int original = mode;
-                if (originX != vector.getBlockX()) {
-                    mode &= 1;
-                }
-                if (originY != vector.getBlockY()) {
-                    mode &= 2;
-                }
-                if (originZ != vector.getBlockZ()) {
-                    mode &= 4;
-                }
-                if (Integer.bitCount(mode) >= 3) {
-                    mode = original;
-                    return false;
-                }
-            default:
-                if (originX != vector.getBlockX() && (mode & 1) == 0) {
-                    return false;
-                }
-                if (originZ != vector.getBlockZ() && (mode & 4) == 0) {
-                    return false;
-                }
-                if (originY != vector.getBlockY() && (mode & 2) == 0) {
-                    return false;
-                }
-                return super.test(vector);
-
+        if (!super.test(vector)) {
+            return false;
         }
+        if (plane != null) {
+            return plane.test(vector);
+        }
+        MutableBlockVector neighbor = new MutableBlockVector();
+        int x = vector.getBlockX(), y = vector.getBlockY(), z = vector.getBlockZ();
+        int axes = 0;
+        if (super.test(neighbor.setComponents(x - 1, y, z)) && super.test(neighbor.setComponents(x + 1, y, z))) {
+            axes |= 1;
+        }
+        if (super.test(neighbor.setComponents(x, y - 1, z)) && super.test(neighbor.setComponents(x, y + 1, z))) {
+            axes |= 2;
+        }
+        if (super.test(neighbor.setComponents(x, y, z - 1)) && super.test(neighbor.setComponents(x, y, z + 1))) {
+            axes |= 4;
+        }
+        PlaneMask candidate = new PlaneMask();
+        if (!candidate.start(vector, axes)) {
+            return false;
+        }
+        plane = candidate;
+        return true;
     }
 
     @Override
     public void reset() {
-        mode = -1;
-        mutable = new MutableBlockVector();
+        plane = null;
     }
 
     @Nullable

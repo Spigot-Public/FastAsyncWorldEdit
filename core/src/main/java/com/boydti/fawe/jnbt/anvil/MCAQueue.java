@@ -13,6 +13,7 @@ import com.boydti.fawe.object.FaweQueue;
 import com.boydti.fawe.object.RegionWrapper;
 import com.boydti.fawe.object.RunnableVal2;
 import com.boydti.fawe.object.RunnableVal4;
+import com.boydti.fawe.object.changeset.AnvilHistory;
 import com.boydti.fawe.object.collection.IterableThreadLocal;
 import com.boydti.fawe.util.MainUtil;
 import com.sk89q.jnbt.CompoundTag;
@@ -20,6 +21,7 @@ import com.sk89q.worldedit.Vector;
 import com.sk89q.worldedit.world.biome.BaseBiome;
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -298,9 +300,11 @@ public class MCAQueue extends NMSMappedFaweQueue<FaweQueue, FaweChunk, FaweChunk
         File copyFile = copy.getFile();
         if (copy.isModified()) {
             if (copy.isDeleted()) {
-                if (task.addFileChange(originalFile)) return;
-                setMCA(original.getX(), original.getZ(), region, () -> task.addFileChange(originalFile), true, true);
-                return;
+                setMCA(original.getX(), original.getZ(), region, () -> {
+                    if (!task.addFileChange(originalFile) && originalFile.exists()) {
+                        throw new IllegalStateException("Could not remove region " + originalFile);
+                    }
+                }, true, true);
             } else if (copyFile.exists()) {
                 // If the task is the normal delete task, we can do a normal file move
                 copy.close(pool);
@@ -311,9 +315,16 @@ public class MCAQueue extends NMSMappedFaweQueue<FaweQueue, FaweChunk, FaweChunk
                     } catch (IOException ignore) {}
                 }
                 setMCA(original.getX(), original.getZ(), region, () -> {
-                    task.addFileChange(originalFile);
-                    if (!copyFile.renameTo(originalFile)) {
-                        Fawe.debug("Failed to copy (2)");
+                    if (task instanceof AnvilHistory) {
+                        ((AnvilHistory) task).replaceFile(originalFile, copyFile);
+                        return;
+                    }
+                    if (!(task instanceof NullAnvilHistory)) task.addFileChange(originalFile);
+                    try {
+                        Files.move(copyFile.toPath(), originalFile.toPath(),
+                                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    } catch (IOException e) {
+                        throw new UncheckedIOException("Could not replace region " + originalFile, e);
                     }
                 }, true, true);
             }
@@ -349,7 +360,7 @@ public class MCAQueue extends NMSMappedFaweQueue<FaweQueue, FaweChunk, FaweChunk
                     try {
                         Files.copy(file.toPath(), copyDest.toPath(), StandardCopyOption.REPLACE_EXISTING);
                     } catch (IOException e) {
-                        e.printStackTrace();
+                        throw new UncheckedIOException("Could not prepare region " + file, e);
                     }
                 }, true, false);
                 this.copy = new MCAFile(original.getParent(), copyDest);

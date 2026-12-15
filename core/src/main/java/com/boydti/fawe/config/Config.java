@@ -427,7 +427,7 @@ public class Config {
      * @return
      */
     private String toFieldName(String node) {
-        return node.toUpperCase().replaceAll("-", "_");
+        return node.toUpperCase(java.util.Locale.ROOT).replace("-", "_");
     }
 
     /**
@@ -437,7 +437,7 @@ public class Config {
      * @return
      */
     private String toNodeName(String field) {
-        return field.toLowerCase().replace("_", "-");
+        return field.toLowerCase(java.util.Locale.ROOT).replace("_", "-");
     }
 
     /**
