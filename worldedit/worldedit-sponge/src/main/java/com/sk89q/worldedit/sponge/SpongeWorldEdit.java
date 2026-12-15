@@ -63,7 +63,8 @@ import static com.google.common.base.Preconditions.checkNotNull;
  */
 @Plugin(id = SpongeWorldEdit.MOD_ID, name = "WorldEdit",
         description = "WorldEdit is an easy-to-use in-game world editor for Minecraft",
-        url = "http://www.enginehub.org/worldedit")
+        url = "http://www.enginehub.org/worldedit",
+        version = "1.0.0", authors = {"sk89q", "DebuffPvP"})
 public class SpongeWorldEdit {
 
     @Inject

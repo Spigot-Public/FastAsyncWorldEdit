@@ -21,6 +21,12 @@ plugins {
 apply plugin: 'net.minecrell.vanillagradle.server'
 apply plugin: 'com.github.johnrengelman.shadow'
 
+sponge {
+    plugin {
+        id = 'fastasyncworldedit'
+    }
+}
+
 sourceCompatibility = 1.8
 targetCompatibility = 1.8
 

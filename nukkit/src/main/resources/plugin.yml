@@ -1,6 +1,6 @@
 name: "${name}"
-version: "${version}"
-author: Empire92
+version: "1.0.0"
+authors: [Empire92, DebuffPvP]
 api: ["1.0.0"]
 depend: [DbLib]
 main: com.boydti.fawe.nukkit.core.NukkitWorldEdit

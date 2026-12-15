@@ -1,8 +1,8 @@
 name: FastAsyncVoxelSniper
 main: com.boydti.fawe.bukkit.favs.Favs
-version: ${version}
+version: 1.0.0
 description: Fast Async VoxelSniper
-authors: [Empire92]
+authors: [Empire92, DebuffPvP]
 loadbefore: [WorldEdit,VoxelSniper]
 load: STARTUP
 database: false

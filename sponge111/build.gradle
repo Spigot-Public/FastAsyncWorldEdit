@@ -28,6 +28,12 @@ plugins {
 apply plugin: 'net.minecrell.vanilla.server.library'
 apply plugin: 'com.github.johnrengelman.shadow'
 
+sponge {
+    plugin {
+        id = 'fastasyncworldedit'
+    }
+}
+
 sourceCompatibility = 1.8
 targetCompatibility = 1.8
 
